@@ -1,0 +1,591 @@
+{
+  "schema": "mod4v4.model_parameters.v1",
+  "model": "MOD4v4_20261204_HW300N80",
+  "hardware_spec_status": "V4_20261127_CAD_HW300N80_230_155_MID360",
+  "superseding_human_facts": "2026-11-27 CAD (短杆串腿底盘(3)) + user-confirmed 230mm free / 80mm stroke / 155mm bottom-out 300N non-damped gas spring; new 限位块_MOD2 provides double-sided metal hard stops at L_gas=[157.591, 222.794]mm (delta=[-40.452, +61.906]deg), strictly inside [155.0, 230.0]mm gas spring travel; 4 bottom guide rollers lifted to Z=-120mm (base_z=135mm); Livox Mid-360 mounted 45.0 deg forward-down on gimbal_uwb_tray_link; safe stow yaw=-170 deg.",
+  "provenance": {
+    "parameters": {
+      "path": "F:\\RMPOLAR-RL\\traditional_control_20261101\\model_parameters.json",
+      "sha256": "0b3ba2494723248ee0e32596f3b408853c70081885ab650ba0d2bf7ec1dfee3a"
+    },
+    "manifest": {
+      "path": "F:\\RMPOLAR-RL\\traditional_control_20261101\\reports\\model_manifest.json",
+      "sha256": "238b5ef9986b743e0642d2f97217e225179a0050ba7d2269c24d7ffad18e7f5e"
+    },
+    "kinematics": {
+      "path": "F:\\RMPOLAR-RL\\traditional_control_20261101\\kinematics.py",
+      "sha256": "372891fd60a9aa0a1348e64b0e78974cd706518951c2908690859b707df01955"
+    },
+    "contract": {
+      "path": "F:\\RMPOLAR-RL\\mod4_usd_scut_fudan_20261101\\candidates\\v1\\assets\\import_contract.json",
+      "sha256": "bae3203a7c30f75e29c20c0b0d0e215af5edfc7dbeacb9ebc5310f7867c98755"
+    },
+    "mechanical_spec": {
+      "path": "F:\\RMPOLAR-RL\\mod4v2_p0_mechanical_limits_20261105\\MECHANICAL_LIMITS_SPEC_V2_HW300N60.json",
+      "sha256": "57d129d5116dd4d2655e9aae8ec57179d8041e368a97b238fd4d0c03804da005",
+      "status": "CONFIRMED_HARDWARE_GEOMETRY_AND_NOMINAL_FORCE_ENGINEERING_FORCE_CURVE"
+    }
+  },
+  "active_coordinates": "absolute continuous hip and crank; delta=crank-hip; common turns retained",
+  "source_mechanical_delta_min_rad": -0.7060254416742001,
+  "per_side_joint_bounds_SI": {
+    "hip": [
+      null,
+      null
+    ],
+    "crank": [
+      null,
+      null
+    ],
+    "drive_hip_spin": [
+      null,
+      null
+    ],
+    "drive_input_spin": [
+      null,
+      null
+    ],
+    "rocker_pin": [
+      -0.5548795799772543,
+      0.879093277137784
+    ],
+    "coupler_pin": [
+      -1.1440498690642684,
+      0.6369979028161676
+    ],
+    "knee": [
+      -0.5454829642458905,
+      0.9064647968625374
+    ],
+    "distal_pin": [
+      -0.9184225732399036,
+      0.574918335866605
+    ],
+    "gas_pin": [
+      null,
+      0.0944009507553023
+    ],
+    "gas_slide": [
+      -0.024360558909870655,
+      0.050639441090129356
+    ]
+  },
+  "leg_motor": {
+    "model": "DM8009P",
+    "count": 4,
+    "bus_voltage_v": 24.0,
+    "mass_each_kg": 0.963,
+    "continuous_torque_nm": 20.0,
+    "peak_torque_nm": 40.0,
+    "rated_speed_rpm": 100.0,
+    "no_load_speed_rpm": 160.0,
+    "gear_ratio_internal": 9.0,
+    "external_sprocket_ratio": 1.0,
+    "output_armature_kg_m2": 0.025,
+    "armature_status": "provisional, internal rotor inertia not published in cited manual",
+    "envelope_intercept_nm": 53.333333333333336,
+    "envelope_slope_nm_s_rad": 3.183098861837907,
+    "envelope_status": "engineering linear voltage envelope fitted to 20 Nm at 100 rpm and no-load 160 rpm, clipped at 40 Nm; not a measured full torque-speed curve",
+    "source_url": "https://doc.switch-science.com/media/files/0eacb9ba-85e6-4761-93df-92773000fddb.pdf",
+    "status": "User explicitly confirmed all four MOD4 leg motors are DM8009P, 24 V on 2026-09-10; STEP labels DM8009. Dynamic armature/envelope remain estimates.",
+    "official_model": "DM-J8009P-2EC",
+    "mass_status": "OEM nominal, manualV1.3 2026-09-10 corrected prior921g; CAD matching20240809 model, not hardwareV1.1"
+  },
+  "wheel_motor": {
+    "model": "DM3519 + replacement 15.8:1 gearbox",
+    "bus_voltage_v": 24.0,
+    "total_gear_ratio": 15.8,
+    "ratio_status": "User confirmed total rotor-to-wheel ratio; replaces stock gearbox",
+    "reference_stock_ratio": 19.203208556149733,
+    "reference_stock_continuous_torque_nm": 3.5,
+    "reference_stock_peak_torque_nm": 7.8,
+    "reference_stock_rated_speed_rpm": 395.0,
+    "reference_stock_no_load_speed_rpm": 435.0,
+    "relative_gearbox_efficiency_assumption": 0.9,
+    "continuous_torque_nm": 2.591754385964913,
+    "peak_torque_nm": 5.775909774436091,
+    "rated_speed_rpm": 480.08021390374324,
+    "no_load_speed_rpm": 528.6959317674135,
+    "assembly_mass_status": "New CAD gearbox mass is computed part by part, not replaced with the stock 0.396 kg gearbox mass.",
+    "motor_rotor_inertia_kg_m2": 4e-06,
+    "output_armature_kg_m2": 0.0009985600000000001,
+    "armature_status": "Unmeasured rotor estimate reflected by total ratio squared; gearbox rotating inertia not identified",
+    "wheel_radius_m": 0.0625,
+    "rated_ground_speed_m_s": 3.142117652362117,
+    "no_load_ground_speed_m_s": 3.4603067817152438,
+    "envelope_intercept_nm": 28.18532894736838,
+    "envelope_slope_nm_s_rad": 0.5090829138384437,
+    "envelope_status": "Estimated linear voltage envelope scaled from stock rated/no-load points; peak duration, thermal and bus-power limits unmeasured",
+    "visual_geometry_status": "This MOD4 STEP contains the replacement P15.8 gearbox and DM3519 motor.",
+    "source_url": "https://gitee.com/kit-miao/DM-S3519-1EC",
+    "source_catalog_url": "https://www.worldrobotconference.com/profile/robot/download/2025/06/30/%E8%BE%BE%E5%A6%99%E7%A7%91%E6%8A%80DAMIAO%20-%202025%E5%B9%B4%E4%BA%A7%E5%93%81%E9%80%89%E5%9E%8B%E6%89%8B%E5%86%8C_20250630192546A441.pdf",
+    "bare_motor_mass_assumption_kg": 0.131,
+    "bare_motor_mass_status": "User provided131g per retained bare motor after removing original reducer; complete396g module not used",
+    "bare_motor_mass_user_provided_kg": 0.131
+  },
+  "gas_spring": {
+    "authoritative_source": "User 2026-12-04 confirmed 230mm free / 80mm nominal stroke / 155mm compressed bottom-out, 300N nominal non-damped gas spring",
+    "nominal_label_n": 300.0,
+    "nominal_label_is_constant_force": false,
+    "force_reference_convention": "300N at fully extended 230mm endpoint; 420N at 155mm bottom-out (1.40x nitrogen progression); 311.53N at 222.79mm extend stop; 415.85N at 157.59mm retract stop",
+    "stiffness_n_m": 1600.0,
+    "damping_n_s_m": 3.0,
+    "stiffness_status": "Standard 1.40x nitrogen spring progression (300N @ 230mm -> 420N @ 155mm => 1600 N/m); await physical scale calibration if needed",
+    "damping_status": "Non-damped fast-rebound gas spring equivalent 3.0 N*s/m",
+    "target_position_m": {
+      "left": 0.23813944109012936,
+      "right": 0.23813944109012936
+    },
+    "force_model": "F=k*(target-slide)-d*slide_velocity; equal-and-opposite joint force",
+    "force_at_compressed_endpoint_n": 420.0,
+    "extended_eye_length_m": 0.23,
+    "compressed_eye_length_m": 0.155,
+    "stroke_m": 0.08,
+    "slider_bounds_m": [
+      -0.024360558909870655,
+      0.050639441090129356
+    ],
+    "hardware_stroke_spec_confirmed": true,
+    "force_curve_calibrated": false,
+    "damping_calibrated": false,
+    "geometry_user_confirmed": true,
+    "screenshot_208mm_within_current_hardware": false,
+    "gas_lower_is_hardware_compression_not_lowfold_stop": true,
+    "old_400N_candidate_superseded": true,
+    "force_at_retract_stop_n": 415.8543673097693,
+    "force_at_neutral_n": 381.023105744207,
+    "force_at_extend_stop_n": 311.52947094338026,
+    "force_at_extended_endpoint_n": 300.0,
+    "effective_eye_travel_m": 0.07500000000000001,
+    "slider_bounds_at_metal_stops_m": [
+      -0.021769538478476458,
+      0.04343352175051671
+    ],
+    "gas_upper_is_hardware_extension_not_highfold_stop": true
+  },
+  "source_hip_rotation_rad": -0.3977786224229303,
+  "source_input_difference_rad": 0.45,
+  "joint_offsets_from_cad": {
+    "left": {
+      "hip": -0.3977786224229303,
+      "crank": 0.05222137757706974,
+      "rocker_pin": 0.3657395772267944,
+      "coupler_pin": -0.4207145933733587,
+      "knee": 0.36181879920154403,
+      "distal_pin": -0.3780519654128285,
+      "gas_pin": -0.05196260380896334,
+      "gas_slide": 0.015635018491787056,
+      "drive_hip_spin": -0.3977786224229303,
+      "drive_input_spin": 0.05222137757706974,
+      "wheel_spin": 0.0
+    },
+    "right": {
+      "hip": -0.3977786224229303,
+      "crank": 0.05222137757706974,
+      "rocker_pin": 0.36573957722679484,
+      "coupler_pin": -0.42071459337335915,
+      "knee": 0.36181879920154403,
+      "distal_pin": -0.3780519654128289,
+      "gas_pin": -0.05196260380896334,
+      "gas_slide": 0.015635018491787,
+      "drive_hip_spin": -0.3977786224229303,
+      "drive_input_spin": 0.05222137757706974,
+      "wheel_spin": 0.0
+    }
+  },
+  "neutral_gas_eye_length_m": {
+    "left": 0.17936055890987065,
+    "right": 0.1793605589098706
+  },
+  "legacy_operating_window_provenance": {
+    "enforced_as_physics": false,
+    "old_hip_range_rad": [
+      -0.5,
+      0.5
+    ],
+    "old_source_difference_rad": [
+      -0.25,
+      0.85
+    ],
+    "old_packaged_difference_rad": [
+      -0.7,
+      0.39999999999999997
+    ],
+    "old_runtime_default_max_rad": 0.85,
+    "old_training_min_rad": -1.0843
+  },
+  "limits": {
+    "left": {
+      "hip": [
+        null,
+        null
+      ],
+      "crank": [
+        null,
+        null
+      ],
+      "drive_hip_spin": [
+        null,
+        null
+      ],
+      "drive_input_spin": [
+        null,
+        null
+      ],
+      "rocker_pin": [
+        -0.5548795799772543,
+        0.879093277137784
+      ],
+      "coupler_pin": [
+        -1.1440498690642684,
+        0.6369979028161676
+      ],
+      "knee": [
+        -0.5454829642458905,
+        0.9064647968625374
+      ],
+      "distal_pin": [
+        -0.9184225732399036,
+        0.574918335866605
+      ],
+      "gas_pin": [
+        null,
+        0.0944009507553023
+      ],
+      "gas_slide": [
+        -0.024360558909870655,
+        0.050639441090129356
+      ],
+      "input_difference_rad": [
+        -0.7060254416742001,
+        1.0804611895724943
+      ]
+    },
+    "right": {
+      "hip": [
+        null,
+        null
+      ],
+      "crank": [
+        null,
+        null
+      ],
+      "drive_hip_spin": [
+        null,
+        null
+      ],
+      "drive_input_spin": [
+        null,
+        null
+      ],
+      "rocker_pin": [
+        -0.5548795799772543,
+        0.879093277137784
+      ],
+      "coupler_pin": [
+        -1.1440498690642684,
+        0.6369979028161676
+      ],
+      "knee": [
+        -0.5454829642458905,
+        0.9064647968625374
+      ],
+      "distal_pin": [
+        -0.9184225732399036,
+        0.574918335866605
+      ],
+      "gas_pin": [
+        null,
+        0.0944009507553023
+      ],
+      "gas_slide": [
+        -0.024360558909870655,
+        0.050639441090129356
+      ],
+      "input_difference_rad": [
+        -0.7060254416742001,
+        1.0804611895724943
+      ]
+    }
+  },
+  "derived_continuous_delta_bounds_rad": {
+    "left": [
+      -0.7060254416742001,
+      1.0804611895724943
+    ],
+    "right": [
+      -0.7060254416742001,
+      1.0804611895724943
+    ]
+  },
+  "physics_dt_s": 0.0025,
+  "geometry_is_not_collision_certificate": true,
+  "continuous_branch_derivation": {
+    "left": {
+      "side": "left",
+      "delta_min_rad": -0.7060254416742001,
+      "delta_max_rad": 1.0804611895724943,
+      "source_CAD_delta_min_rad": -0.7060254416742001,
+      "lower_shift_from_source_CAD_rad": 0.0,
+      "lower_initial_bracket_rad": null,
+      "lower_values": {
+        "hip": 0.0,
+        "crank": -0.7060254416742001,
+        "rocker_pin": -0.5548795799772543,
+        "coupler_pin": 0.6369979028161676,
+        "knee": -0.5454829642458905,
+        "distal_pin": 0.574918335866605,
+        "gas_pin": 0.0944009507553023,
+        "gas_slide": -0.021769538478476458,
+        "drive_hip_spin": 0.0,
+        "drive_input_spin": -0.7060254416742001,
+        "wheel_spin": 0.0
+      },
+      "upper_outside_rad": 1.0804611895734944,
+      "upper_active_constraints": [
+        "coupler_pin:lower",
+        "distal_pin:lower",
+        "knee:upper",
+        "rocker_pin:upper"
+      ],
+      "upper_values": {
+        "hip": 0.0,
+        "crank": 1.0804611895724943,
+        "rocker_pin": 0.879093277137784,
+        "coupler_pin": -1.1440498690642684,
+        "knee": 0.9064647968625374,
+        "distal_pin": -0.9184225732399036,
+        "gas_pin": 0.027792483429266213,
+        "gas_slide": 0.04343352175051671,
+        "drive_hip_spin": 0.0,
+        "drive_input_spin": 1.0804611895724943,
+        "wheel_spin": 0.0
+      },
+      "proximal_loop_guard_rad": 6.283185307179586,
+      "initial_upper_bracket_rad": [
+        0.25,
+        0.5
+      ],
+      "doubling_brackets": 2,
+      "method": "source signed branch + mechanical bounds + bounded bisection",
+      "legacy_operating_window_used": false,
+      "hardware_stroke_spec_confirmed": true,
+      "force_curve_calibrated": false,
+      "mesh_collision_checked": true
+    },
+    "right": {
+      "side": "right",
+      "delta_min_rad": -0.7060254416742001,
+      "delta_max_rad": 1.0804611895724943,
+      "source_CAD_delta_min_rad": -0.7060254416742001,
+      "lower_shift_from_source_CAD_rad": 0.0,
+      "lower_initial_bracket_rad": null,
+      "lower_values": {
+        "hip": 0.0,
+        "crank": -0.7060254416742001,
+        "rocker_pin": -0.5548795799772543,
+        "coupler_pin": 0.6369979028161676,
+        "knee": -0.5454829642458905,
+        "distal_pin": 0.574918335866605,
+        "gas_pin": 0.0944009507553023,
+        "gas_slide": -0.021769538478476458,
+        "drive_hip_spin": 0.0,
+        "drive_input_spin": -0.7060254416742001,
+        "wheel_spin": 0.0
+      },
+      "upper_outside_rad": 1.0804611895734944,
+      "upper_active_constraints": [
+        "coupler_pin:lower",
+        "distal_pin:lower",
+        "knee:upper",
+        "rocker_pin:upper"
+      ],
+      "upper_values": {
+        "hip": 0.0,
+        "crank": 1.0804611895724943,
+        "rocker_pin": 0.879093277137784,
+        "coupler_pin": -1.1440498690642684,
+        "knee": 0.9064647968625374,
+        "distal_pin": -0.9184225732399036,
+        "gas_pin": 0.027792483429266213,
+        "gas_slide": 0.04343352175051671,
+        "drive_hip_spin": 0.0,
+        "drive_input_spin": 1.0804611895724943,
+        "wheel_spin": 0.0
+      },
+      "proximal_loop_guard_rad": 6.283185307179586,
+      "initial_upper_bracket_rad": [
+        0.25,
+        0.5
+      ],
+      "doubling_brackets": 2,
+      "method": "source signed branch + mechanical bounds + bounded bisection",
+      "legacy_operating_window_used": false,
+      "hardware_stroke_spec_confirmed": true,
+      "force_curve_calibrated": false,
+      "mesh_collision_checked": true
+    }
+  },
+  "runtime_selection_enabled": true,
+  "hardware_configuration": {
+    "hardware_spec_status": "CONFIRMED",
+    "runtime_selection_enabled": true,
+    "nominal_extension_force_N": 300.0,
+    "stroke_m": 0.08,
+    "extended_eye_length_m": 0.23,
+    "compressed_eye_length_m": 0.155,
+    "center_distance_definition": "User selected 230mm free / 80mm stroke / 155mm bottom-out 300N non-damped gas spring paired with new 限位块_MOD2 [157.59, 222.79]mm metal hard stops",
+    "neutral_eye_length_m": 0.1793605589098706,
+    "geometry_user_confirmed": true,
+    "force_reference_convention": "300N modeled at full extension; nominal-force convention, no independent full force-curve measurement",
+    "force_curve_calibrated": false,
+    "damping_calibrated": false,
+    "effective_eye_travel_m": 0.07500000000000001
+  },
+  "delivery_status": "SEMANTIC_PACKAGE_REQUIRES_REPORTED_VALIDATION",
+  "mechanical_stop_evidence": {
+    "fixed_part": 145,
+    "fixed_body": "thigh, not world/chassis",
+    "first_contact_part": 124,
+    "first_contact_body": "rocker",
+    "approaching_part": 134,
+    "approaching_body": "shin",
+    "source": "2026-11-27 SolidWorks STEP exact B-Rep FCL binary search on new 限位块_MOD2 vs 小腿_MOD3 & 小腿连杆3 (0.08mm deflection)",
+    "implementation": "CAD-backsolved equivalent one-sided relative joint stops plus original six closed-chain constraints; not new mesh contact",
+    "all_passive_bounds_are_one_stop_group_not_claimed_independent_contacts": true,
+    "remove_50e_minus6_hard_inset": true,
+    "training_soft_margin": "Separate optional configuration, disabled by default; not physical hard limit",
+    "source_legacy_rocker_min_rad": -0.7828277184955518,
+    "rocker_min_rad": -0.7828279184955527,
+    "rocker_numeric_consistency_fix_rad": 2.000000009e-07,
+    "rocker_new_value_basis": "Same neutral skeleton leg_configuration at source mechanical_delta_min; removes2e-7 metadata disagreement without extra margin",
+    "gas_at_mechanism_low_fold_m": -0.021769538478476458,
+    "gas_slide_hardware_lower_is_not_lowfold_stop": true,
+    "retract_stop_delta_deg": -40.45227803679153,
+    "extend_stop_delta_deg": 61.905866090188276,
+    "retract_stop_gas_eye_mm": 157.591,
+    "extend_stop_gas_eye_mm": 222.7941,
+    "thin_link3_clearance_at_extend_stop_mm": 2.16,
+    "gas_at_mechanism_high_fold_m": 0.04343352175051671
+  },
+  "gas_extension_evidence": {
+    "current_hardware_authority": "User 2026-12-04 confirmed 230/80/155 gas spring (free 230mm, bottom-out 155mm, nominal 300N non-damped)",
+    "extended_eye_length_m": 0.23,
+    "compressed_eye_length_m": 0.155,
+    "neutral_eye_length_m": 0.1793605589098706,
+    "slide_limits_m": [
+      -0.024360558909870655,
+      0.050639441090129356
+    ],
+    "hardware_stroke_spec_confirmed": true,
+    "old_parent_upper_restoration_superseded": true,
+    "earlier_screenshot_right_eye_m": 0.2081539082652016,
+    "screenshot_vs_confirmed_extension_excess_m": 0.00815390826520159,
+    "screenshot_required_to_pass": false,
+    "unresolved": "Earlier screenshot same-source pose exceeds confirmed hardware extension; inspect anchors/model-version rather than alter real stroke or fit geometry to picture",
+    "metal_stop_slide_limits_m": [
+      -0.021769538478476458,
+      0.04343352175051671
+    ],
+    "retract_bottom_out_margin_mm": 2.591,
+    "extend_preload_margin_mm": 7.206
+  },
+  "parameter_coordinate_basis": "legacy_v2 for inherited numeric geometry; semantics.json defines all v3 reference offsets",
+  "semantics_file": "semantics.json",
+  "total_v4_mass_kg": 22.59139137820693,
+  "upper_payload_mode": "three independent axes with passive UWB parallelogram",
+  "gimbal_motor": {
+    "model": "DM-J4310-2EC",
+    "manufacturer": "Damiao Technology (达妙科技)",
+    "bus_voltage_v": 24.0,
+    "gear_ratio_internal": 10.0,
+    "yaw_belt_teeth_drive": 51,
+    "yaw_belt_teeth_driven": 51,
+    "yaw_external_belt_ratio": 1.0,
+    "fold_external_ratio": 1.0,
+    "pitch_external_ratio": 1.0,
+    "continuous_torque_nm": 3.0,
+    "peak_torque_nm": 7.0,
+    "rated_speed_rpm": 120.0,
+    "no_load_speed_rpm": 200.0,
+    "rated_speed_rad_s": 12.56637061435917,
+    "no_load_speed_rad_s": 20.943951023931955,
+    "rotor_inertia_kg_m2": 1.8e-05,
+    "output_armature_kg_m2": 0.0018,
+    "passive_damping_nm_s_rad": 0.02,
+    "envelope_intercept_nm": 7.5,
+    "envelope_slope_nm_s_rad": 0.35809862195676456,
+    "nominal_mass_kg": 0.3,
+    "joints": [
+      "gimbal_yaw_joint",
+      "gimbal_fold_joint",
+      "gimbal_pitch_joint"
+    ],
+    "yaw_transmission_evidence": "STEP verified: active pulley (v4_vis_base_link_s_step_16#0 @ (0.0798,0.0290,-0.0113)m, r_tip=40.03mm, 51 teeth) drives passive pulley (-云台yaw传动同步带轮_被动-1, r_tip=40.04mm, 51 teeth) -> exact 1:1 ratio",
+    "fold_pitch_transmission_evidence": "STEP verified coaxial 4310减速电机_修复-2 (fold) and 4310减速电机_修复-1 (pitch), 1:1 direct output",
+    "status": "User confirmed yaw & pitch use Damiao 4310; STEP confirms coaxial 4310 on fold & pitch and 51:51 belt on yaw"
+  },
+  "gimbal_scut_alignment_and_collision": {
+    "zero_pose_convention": "SCUT WheelBipe V14_2 aligned: gimbal_yaw_joint=0 faces chassis +X; gimbal_yaw_link quat=(1,0,0,0) Euler Z equals world barrel heading",
+    "cad_saved_stow_yaw_rad": -2.612592400015823,
+    "cad_saved_stow_yaw_deg": -149.69051810886117,
+    "gimbal_leg_collision_enabled": true,
+    "convex_hull_count_total": 57,
+    "convex_hull_bodies": {
+      "gimbal_fold_link": 5,
+      "gimbal_pitch_link": 8,
+      "gimbal_uwb_arm_link": 2,
+      "gimbal_uwb_tray_link": 6,
+      "gimbal_yaw_link": 6,
+      "left_front1_link": 4,
+      "left_front3_link": 2,
+      "left_rear1_link": 3,
+      "left_rear2_link": 4,
+      "left_spring1_link": 1,
+      "left_spring2_link": 1,
+      "right_front1_link": 4,
+      "right_front3_link": 2,
+      "right_rear1_link": 3,
+      "right_rear2_link": 4,
+      "right_spring1_link": 1,
+      "right_spring2_link": 1
+    },
+    "recommended_safe_stow_yaw_rad": -2.9670597283903604,
+    "recommended_safe_stow_yaw_deg": -170.0,
+    "safe_stow_yaw_window_deg": [
+      -180.0,
+      -155.0
+    ],
+    "base_uwb_tray_collision_enabled": true
+  },
+  "mid360_lidar": {
+    "parent_body": "gimbal_uwb_tray_link",
+    "site_name": "mid360_lidar",
+    "usd_prim_path": "/Robot/links/gimbal_uwb_tray_link/mid360_lidar",
+    "hardware_mass_kg": 0.265,
+    "bracket_mass_kg": 0.06932913413172931,
+    "tray_total_mass_kg": 0.3846330602918293,
+    "pitch_down_deg": 45.0,
+    "local_pos_m": [
+      0.06875890499285171,
+      -0.14619376408780085,
+      0.012421788861527984
+    ],
+    "local_quat_wxyz": [
+      -0.24152794599643337,
+      -0.36937458638553017,
+      -0.10004646734328063,
+      0.8917496120590086
+    ]
+  },
+  "guide_rollers_20261127": {
+    "front_z_m": -0.12,
+    "rear_z_m": -0.12,
+    "radius_m": 0.015,
+    "stowed_base_z_m": 0.135,
+    "lift_vs_old_mm": {
+      "front": 5.0,
+      "rear": 6.0
+    }
+  }
+}

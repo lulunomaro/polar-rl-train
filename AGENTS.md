@@ -1,3 +1,12 @@
+## 2026-12-05 19:30 里程碑归档：`12月05号无云台MOD4v3-Real2Sim版` (`deliveries/MOD4v3_REAL2SIM_20261205`)
+
+无云台 `MOD4v3-HW300N60-SCUT-V14` 实车 Real-to-Sim 闭环正式版已完成双 RTX 4090 `mujoco_warp` 后训练、全网格 CPU MuJoCo 验收与全地形交互播放器集成，归档于 **`deliveries/MOD4v3_REAL2SIM_20261205/`** 并推送远端：
+- **Git 标签**：`12月05号无云台MOD4v3-Real2Sim版` / `best-20261205-mod4v3-headless-real2sim`
+- **实车系统辨识（29 组 400 Hz Orin NX 日志）**：整备质量 `11.2–12.5 kg`、质心后移 `-43.3 mm`、100 Hz 错相腿电机 PD + 轮毂低通与反电动势矩限（`wh_stall=13.5 Nm`）+ `2+2` CAN 延时；开环回放 `BALANCE` 俯仰 RMSE 从 `13.51°` 降至 `1.33°`（`-90.2%`）。
+- **底盘统一策略 `E0`**：`deliverable/e0.pt` (`24c1db26613f`) + 融合对称 ONNX `deliverable/e0_real2sim_symmetric.onnx` (`92e088b5ba22`)，100% 原位兼容 35D→6D Orin NX 协议；105 项全网格验收平稳底盘 `8/8`、用户 5 次启停日志回放零磕地（非轮胎触地 `0` 次、急刹最大俯仰 `6.7°`）、支持随机倒地缓起立（`0.42 s`）与高冲击自救。
+- **Real-to-Sim 自动上台阶专家 `E_stair`**：`deliverable/e_stair_r2s.pt` (`29ec1a3a16e7`) 在 `REAL_NX_1204` / `ADVERSARIAL_V2` / `NOMINAL_CAD` 30 场景全网格验收拿下 **`30 / 30` (100%)**（老 1124 基线仅 `11 / 30`，实车 `2 / 10` 后空翻），实车平均峰值俯仰由 `55.7°` 压降至 **`15.6°`**（最差 `18.7°`、零后空翻）；同步保留宽域鲁棒备选 `deliverable/e_stair_r2s_wide_alt.pt` (`ae236578012e`，实车 50 次蒙特卡洛 **`49 / 50 = 98.0%`**，零摔倒）。
+- **全地形 Mid-360 桌面播放器**：`code/play_mod4v3_full_lidar_nav_wasd.py`（12 赛场切换、2D 点击 A* 导航、3D Mid-360 高度着色点云、小陀螺/自动上台阶/跳跃/倒地缓起立/猛撞/抛落与 50 Hz CSV 日志）。
+
 ## 2026-11-24 22:59 里程碑标定：`不带头11月24日最牛逼全自动上台阶和跳跃` (`MOD4v3` 无云台头正式基线)
 
 人类正式标定当前不带云台头的 `MOD4v3` (`MOD4V3_LIDAR_NAV_3V3_REPAIR_20261122`) 为 **不带头目前 11 月 24 日最牛逼的全自动上台阶和跳跃版本**，已在 Git 打标归档并推送远端：

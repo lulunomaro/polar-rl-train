@@ -1,3 +1,14 @@
+## 2026-12-12 22:08 里程碑更新：`12月12号带云台MOD4v4-全量华南虎DR+零后飘+随机全姿态倒地自救终版` (`deliveries/MOD4V4_FULLDR_RESCUE_20261212`)
+
+面向带折叠云台轮足机器人 **`MOD4v4_20261204_HW300N80`**（22.5914 kg + 3-DOF DM-J4310-2EC 云台 + 45° Livox Mid-360 + 300 N 气弹簧）完成全三专家（`E0_v4_r2s` / `E_stair_v4_r2s` / `E_jump_v4_r2s`）**全量华南虎 SCUT V14/V14_2 域随机化**、**实车启动后持续后飘与 13.8 Hz 自激根治**及**远端双 RTX 4090（`mujoco_warp` 4,096 环境/卡）随机全姿态 3D 倒地自救**升级，归档至 **`deliveries/MOD4V4_FULLDR_RESCUE_20261212/`**（历史基线只读保留）：
+- **Git 标签**：`mod4v4-fulldr-rescue-20261212`
+- **锁定权重**：`deliverable/E0_v4_r2s.pt` (`c3965c9eed45`，双分支 `SymmetricE0V4R2S`，88% 随机全姿态自救 + 冻结零漂站立分支) + `deliverable/E_stair_v4_r2s.pt` (`03f79cef1d17`) + `deliverable/E_jump_v4_r2s.pt` (`22686d4c74ac`) + Orin NX 实车即插即用单 MLP `deliverable/e0.pt` (`18edb6cd01f5`) / `deliverable/e0_base.pt` (`4f3a5c2ff8c6`) + 纯矩阵镜像对称 ONNX `deliverable/e0_v4_r2s_symmetric.onnx` (`3a4ab6ff5944`，`onnx.checker` + `ReferenceEvaluator` 最大误差 `2.29e-5`，严格 `<= 6.0`) + 绑定标定表 `deliverable/E0_CALIBRATION.json`（`cmd_vx=0 -> -0.0177 m/s`）。
+- **Gate 1–3 核心审计 (`FINAL_AUDIT_G123_E0.json`)**：
+  - **Gate 1 PASS**：`E0_v4_r2s` (`mirror_max_err=1.7e-6, frob_leg_qd=0.254, sym60=0.374, frob_prev=0.225, sumW=0.717`)；蒸馏 `e0.pt`/ONNX 亦 PASS (`mirror_max_err=0.0, frob_leg_qd=0.290, sym60=0.466, sumW=0.653`)。
+  - **Gate 2 实车零后飘 & 防自激**：通过移除零速单侧 `overspeed` 偏置 + 展宽 `±7.5°` Nyquist 雅可比约束 + 慢共模腿角积分护栏（`1.56 <= leg_q_int <= 1.78`），彻底消除 13.8 Hz 自激与持续后飘（`02_real_kd12 PASS x=+0.073, qdl=0.61`; `06_com-45_SpotAnc PASS x=-0.039, vx=+0.027`; `14_spr-15_mu055 PASS x=-0.062`; `15_gimbal_sweep_com-45+imu+2 vx=+0.0018`; `16_heavy_m125_com-40 PASS x=-0.015`）。
+  - **Gate 3 50 组随机全姿态 3D 倒地自救（含 50% SCUT DR + 自动云台倒地保护）**：**`44 / 50 (88.0%)`**（`nose 10/10`、`side_l 9/10`、`side_r 9/10`、`turtle 9/10`、`tail 7/10`）。
+- **全网格 6 域联合验收**：标称 CAD **`32 / 38`**（小陀螺锁头 `6/6`、17°坡 `PASS`、上台阶 **`11/11`**、跳跃 **`7/10`** 含平地跳 `4/4` + 270 mm 过桥 `3/3`）；实车 7 参数联合 DR 压力（`CoM -45mm, m 0.90x, IMU +2°, Kp55/Kd1.4, μ=0.65, spr -10%`）**`30 / 38`**（小陀螺 `6/6`、250 mm 钻洞 **`2/2` 0 擦顶**、17°坡 `PASS`、上台阶 **`11/11`**、平地跳 `4/4` 0 自碰）。桌面控制台自检 (`SMOKE_MOD4V4_R2S_PLAYER.json`)：`nav_closure_mm=0.013`、`real_dr_3s_drift_x=-0.04 m`、随机倒地自救 **`5/5`**。
+
 ## 2026-12-07 07:55 里程碑更新：`12月07号无云台MOD4v3-Real2Sim四回路2Real终版` (`deliveries/MOD4v3_REAL2SIM_20261205`)
 
 在 `v3h`（三回路抗 13.8 Hz 自激 + 消除 `STANDUP→E0` 倒飞）基础上，放行前按 Orin NX 实车 `controller.py`（默认开启 `SpotAnchor` 外环）进行 **88 项 2Real 深度审计**时捕获隐蔽的 **回路 4（`SpotAnchor` 1.50 Hz 前后摇摆极限环，`|G(1.50 Hz)|=5.02, |L_anc|=1.15`）**；通过无旋模态真平衡点 6×24 LQR 雅可比对齐 (`code/align_e0_r2s_v3_lqr_jac.py`, **`v3j9`**) 在策略内部彻底消除，并归档更新至 **`deliveries/MOD4v3_REAL2SIM_20261205/`**（**零外层控制器补丁、无需降 `Kp`、`pitch_trim=0.0°`、`SpotAnchor` 默认开启即静默稳定**）：

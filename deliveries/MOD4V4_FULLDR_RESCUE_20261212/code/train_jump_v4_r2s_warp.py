@@ -20,7 +20,7 @@ import torch
 import warp as wp
 
 from mod4v4_jump_fulldr_warp_gpu import JumpV4FullDRWarpGpu
-from mod4v4_r2s_models import AsymmetricValue, JumpWarpPerceptionActorV4, SymmetricE0V4R2S
+from mod4v4_r2s_models import AsymmetricValue, JumpWarpPerceptionActorV4R2S, SymmetricE0V4R2S
 from mod4v4_r2s_plant import find_plant_dir
 from mod4v4_r2s_ppo import put, run_ppo_r2s
 
@@ -46,8 +46,8 @@ def main():
     e0 = SymmetricE0V4R2S(e0_p, e0_b).load_v4_or_r2s_checkpoint(args.e0_ckpt, map_location="cpu").eval()
 
     jp_init = args.init_ckpt if (args.init_ckpt is not None and args.init_ckpt.is_file()) else (weights_dir / "E_jump_v4.pt")
-    actor = JumpWarpPerceptionActorV4(weights_dir / "jump_r10_donor.pt", init_1124_path=jp_init)
-    print(f"Initialized JumpWarpPerceptionActorV4 from {jp_init} with E0={args.e0_ckpt}", flush=True)
+    actor = JumpWarpPerceptionActorV4R2S(weights_dir / "jump_r10_donor.pt", init_1124_path=jp_init)
+    print(f"Initialized JumpWarpPerceptionActorV4R2S from {jp_init} with E0={args.e0_ckpt}", flush=True)
 
     plant_dir = find_plant_dir(BASE_ROOT / "plant/MOD4v4_20261204")
     env = None
@@ -55,15 +55,15 @@ def main():
     err_txt = None
     try:
         env = JumpV4FullDRWarpGpu(args.envs, 20261212, e0, plant_dir, ROOT / "cache/jump_v4_r2s_warp")
-        critic = AsymmetricValue(459 + env.extra().shape[1])
+        critic = AsymmetricValue(env.actor_input().shape[1] + env.extra().shape[1])
         run_ppo_r2s(
             env, actor, critic, args.job,
             seconds=args.seconds, kind="jump", probe_dir=args.probe,
             donor_meta=dict(asset="MOD4v4_20261204_SCUT_FULLDR", init=jp_init.name, e0=args.e0_ckpt.name),
             lr_actor=args.lr, lr_critic=4.0e-4, rollout_len=24, warmup_iters=8,
-            save_interval_s=180.0, anchor_weight=0.004,
-            init_std=[0.065, 0.065, 0.065, 0.065, 0.11, 0.11],
-            min_std=(0.018, 0.030), max_std=(0.18, 0.30), entropy_coef=3.0e-4,
+            save_interval_s=180.0, anchor_weight=0.002,
+            init_std=[0.10, 0.10, 0.10, 0.10, 0.14, 0.14],
+            min_std=(0.020, 0.035), max_std=(0.24, 0.34), entropy_coef=4.0e-4,
         )
         closed = True
     except BaseException:

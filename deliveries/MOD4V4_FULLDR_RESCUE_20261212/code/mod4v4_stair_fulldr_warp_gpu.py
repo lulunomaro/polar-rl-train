@@ -29,7 +29,7 @@ from mod4v4_r2s_plant import (
     DEFAULT_ACTIVE_PPO,
     build_ik_bank_v4,
     make_r2s_warp_kernels,
-    prepare_mod4v4_gpu_xml,
+    prepare_mod4v4_r2s_gpu_xml,
     resolve_scut_dr_indices,
 )
 from scut_dr_helper import ScutFullDRHelper
@@ -186,6 +186,7 @@ def _build_stair_r2s_kernels():
         tick_stats[w, 14] = qvel[w, 0]
         tick_stats[w, 15] = wp.max(tick_stats[w, 15], contact[w, 7])
         tick_stats[w, 16] = wp.max(tick_stats[w, 16], contact[w, 8])
+        tick_stats[w, 17] = wp.max(tick_stats[w, 17], contact[w, 5])  # Wave C1: wire 7g guide-roller impact force!
 
     base_k["stair_r2s_contacts"] = stair_r2s_contacts
     base_k["stair_r2s_frame"] = stair_r2s_frame
@@ -205,7 +206,7 @@ class StairV4FullDRWarpGpu:
         cache_dir = Path(cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
         bank = build_ik_bank_v4(plant_dir, cache_dir.parent / "ik_bank_v4.npz")
-        xml_path = prepare_mod4v4_gpu_xml(
+        xml_path = prepare_mod4v4_r2s_gpu_xml(
             plant_dir,
             cache_dir / "mod4v4_stair_r2s_gpu.xml",
             ground_size=(26.0, 26.0),
@@ -256,7 +257,7 @@ class StairV4FullDRWarpGpu:
         self.gim_cmd = wp.to_torch(self.gim_cmd_wp)
         self.fifo = wp.zeros((count, 9, 6), device=self.device, dtype=float)
         self.fifo_t = wp.to_torch(self.fifo)
-        self.stats_w = wp.zeros((count, 17), device=self.device, dtype=float)
+        self.stats_w = wp.zeros((count, 18), device=self.device, dtype=float)
         self.aux_w = wp.zeros((count, 9), device=self.device, dtype=float)
         self.stats = wp.to_torch(self.stats_w)
         self.contacts = wp.to_torch(self.aux_w)
@@ -334,6 +335,7 @@ class StairV4FullDRWarpGpu:
         measured_gids = np.concatenate([idx["tire_gids"], idx["guide_gids"]]).astype(np.int32)
 
         self.kernels = _build_stair_r2s_kernels()
+        self.wp_exec_act = self.dr_helper.exec_act_args(self.action_rom, self.fifo, self.slot_wp)
         self.wp_motor = self.dr_helper.motor_args(self.action_rom, self.fifo, self.goal, d, self.slot_wp)
         self.wp_gimbal = self.dr_helper.gimbal_args(self.gim_cmd_wp, d)
         self.wp_contact = [
@@ -363,6 +365,7 @@ class StairV4FullDRWarpGpu:
     def substeps(self):
         k = self.kernels
         for offset in range(8):
+            wp.launch(k["mod4v4_r2s_update_exec_act"], (self.n, 6), self.wp_exec_act + [offset])
             wp.launch(k["mod4v4_r2s_chassis_motor"], (self.n, 6), self.wp_motor + [offset])
             wp.launch(k["mod4v4_r2s_gimbal_motor"], self.n, self.wp_gimbal)
             mjw.step(self.m, self.d)
@@ -594,7 +597,7 @@ class StairV4FullDRWarpGpu:
         self.stats.zero_()
         with wp.ScopedStream(self.warp_stream):
             wp.capture_launch(self.graph, self.warp_stream)
-        self.slot.add_(8).remainder_(9)
+        self.slot.add_(8).remainder_(36)
         self.tick += 1
 
         broken = (~torch.isfinite(self.p).all(1) | ~torch.isfinite(self.v).all(1) | ~torch.isfinite(self.rot).all(dim=(1, 2)) | ~torch.isfinite(self.stats).all(1) | (self.stats[:, 15] > 0.0))
@@ -607,7 +610,7 @@ class StairV4FullDRWarpGpu:
         wx_l, wx_r = info[:, 7], info[:, 8]
         guide_low = info[:, 9]
         pitch, roll, closure = info[:, 10], info[:, 11], info[:, 12]
-        vx_b, vx_w, f_gimbal = info[:, 13], info[:, 14], info[:, 16]
+        vx_b, vx_w, f_gimbal, f_guide = info[:, 13], info[:, 14], info[:, 16], info[:, 17]
 
         d1, h1 = self.g_step_true[:, 0], self.g_step_true[:, 1]
         has_step = h1 > 0.06
@@ -694,7 +697,15 @@ class StairV4FullDRWarpGpu:
 
         gim_hit_now = f_gimbal > 0.5
         self.ep_gim_hit |= gim_hit_now
-        r_gim_direct = 1.60 * gim_hit_now.float() + 0.055 * (f_gimbal - 0.5).clamp_min(0.0).clamp_max(80.0)
+        # Wave C1 anti-cheat penalties: crush Mid-360 self-hits, 16.7 kN guard-ramming, and 2-6 kN 7g roller bashing!
+        r_gim_direct = (
+            3.50 * gim_hit_now.float()
+            + 0.08 * (f_gimbal - 0.5).clamp_min(0.0).clamp_max(100.0)
+            + 0.65 * (f_belly > 60.0).float()
+            + 0.015 * (f_belly - 40.0).clamp_min(0.0).clamp_max(250.0)
+            + 0.35 * (f_guide > 80.0).float()
+            + 0.008 * (f_guide - 60.0).clamp_min(0.0).clamp_max(250.0)
+        )
 
         deck_v_err = (vx_b - self.cmd_vx).abs()
         deck_overspeed = (vx_b - self.cmd_vx).clamp_min(0.0) * on_final_deck.float()
@@ -707,7 +718,8 @@ class StairV4FullDRWarpGpu:
         stage1_bonus = torch.where(self.is_double, 13.0, 7.0) * (self.crossed1 & ~self.stage1_paid).float()
         self.stage1_paid |= self.crossed1
         deck_done = (self.deck_ticks >= 36) & (deck_v_err <= 0.35) & ~failed
-        final_bonus = torch.where(self.is_double, 42.0, torch.where(self.course == 5, 24.0, 18.0)) * (deck_done & ~self.final_paid).float()
+        clean_mult = torch.where(self.ep_gim_hit, torch.full_like(vx_b, 0.30), torch.ones_like(vx_b))
+        final_bonus = clean_mult * torch.where(self.is_double, 42.0, torch.where(self.course == 5, 24.0, 18.0)) * (deck_done & ~self.final_paid).float()
         self.final_paid |= deck_done
 
         reward = r_prog + r_lift_pot + r_brake_pot + stage1_bonus + final_bonus + 0.02 * (r_guide + r_speed_prep + r_lift_dense + r_deck + r_yaw - unload_pen - r_att_pen - 0.25 * (~on_final_deck).float()) - r_deck_overshoot_direct - r_gim_direct - smooth_cost - 9.0 * failed.float()

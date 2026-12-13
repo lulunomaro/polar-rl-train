@@ -48,7 +48,7 @@ from mod4v4_r2s_plant import (
     STOW_YAW_RAD,
     build_ik_bank_v4,
     make_r2s_warp_kernels,
-    prepare_mod4v4_gpu_xml,
+    prepare_mod4v4_r2s_gpu_xml,
     resolve_scut_dr_indices,
 )
 
@@ -203,7 +203,7 @@ class E0V4FullDRRescueWarpGpu:
         cache_dir = Path(cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
         bank = build_ik_bank_v4(plant_dir, cache_dir.parent / "ik_bank_v4.npz")
-        xml_path = prepare_mod4v4_gpu_xml(
+        xml_path = prepare_mod4v4_r2s_gpu_xml(
             plant_dir,
             cache_dir / "mod4v4_e0_r2s_gpu.xml",
             ground_size=(30.0, 30.0),
@@ -432,6 +432,14 @@ class E0V4FullDRRescueWarpGpu:
         lookup[idx["tire_gids"][1]] = 2
 
         self.kernels = _build_e0_r2s_kernels()
+        self.wp_exec_act = [
+            self.action_rom,
+            self.fifo,
+            self.exec_act_wp,
+            self.delay_wp,
+            self.lpf_alpha_wp,
+            self.slot_wp,
+        ]
         self.wp_motor = [
             self.action_rom,
             self.fifo,
@@ -505,6 +513,7 @@ class E0V4FullDRRescueWarpGpu:
     def substeps(self):
         k = self.kernels
         for offset in range(8):
+            wp.launch(k["mod4v4_r2s_update_exec_act"], (self.n, 6), self.wp_exec_act + [offset])
             wp.launch(k["mod4v4_r2s_chassis_motor"], (self.n, 6), self.wp_motor + [offset])
             wp.launch(k["mod4v4_r2s_gimbal_motor"], self.n, self.wp_gimbal)
             mjw.step(self.m, self.d)
@@ -540,9 +549,12 @@ class E0V4FullDRRescueWarpGpu:
         t_sec = self.tick.float() * 0.02
         upright = self.rot[:, 2, 2]
 
-        # Hysteresis for Automatic Fallen Gimbal Protection Mode
+        # Hysteresis for Automatic Fallen Gimbal Protection Mode (match runtime/audit: require upright AND untangled rear hips!)
         enter_prot = upright < FALLEN_ENTER_UPRIGHT
-        self.upright_hold_ticks = torch.where(upright > FALLEN_EXIT_UPRIGHT, self.upright_hold_ticks + 1, torch.zeros_like(self.upright_hold_ticks))
+        dq_r_l = torch.atan2(torch.sin(self.p[:, self.qadr[1]] - self.goal[1]), torch.cos(self.p[:, self.qadr[1]] - self.goal[1])).abs()
+        dq_r_r = torch.atan2(torch.sin(self.p[:, self.qadr[3]] - self.goal[3]), torch.cos(self.p[:, self.qadr[3]] - self.goal[3])).abs()
+        legs_ok = torch.maximum(dq_r_l, dq_r_r) < 0.55
+        self.upright_hold_ticks = torch.where((upright > FALLEN_EXIT_UPRIGHT) & legs_ok, self.upright_hold_ticks + 1, torch.zeros_like(self.upright_hold_ticks))
         exit_prot = self.upright_hold_ticks >= 10
         self.fallen_protect = (self.fallen_protect & ~exit_prot) | enter_prot
 
@@ -633,36 +645,36 @@ class E0V4FullDRRescueWarpGpu:
             q_fall[:, 18:29] = self.ik_bank_q[ir, 18:29]
 
             # Progressive 3D fallen sphere curriculum so PPO masters kip-up -> full 180 deg inverted smoothly:
-            # Stage 0: 30% nose (42..85 deg), 30% tail, 25% side (55..105 deg), 15% inverted (105..155 deg)
-            # Stage 1: 25% nose (46..98 deg), 25% tail, 28% side (60..115 deg), 22% inverted (115..175 deg)
-            # Stage 2+: FULL 3D sphere: 22% nose (48..105), 22% tail, 28% side (65..118), 28% turtle (120..178)
+            # Wave B2: 40% targeted dead-zone focus (tail-stand -75..-105 deg & side-pitch +43 deg) + 60% full SO(3)!
             uf = self.rand(n)
             if self.stage == 0:
-                fcat = torch.where(uf < 0.30, 0, torch.where(uf < 0.60, 1, torch.where(uf < 0.85, 2, 3)))
-                p_lo_d, p_span_d = 42.0, 43.0
-                r_side_lo, r_side_span = 55.0, 50.0
-                r_inv_lo, r_inv_span = 105.0, 50.0
-            elif self.stage == 1:
-                fcat = torch.where(uf < 0.25, 0, torch.where(uf < 0.50, 1, torch.where(uf < 0.78, 2, 3)))
-                p_lo_d, p_span_d = 46.0, 52.0
-                r_side_lo, r_side_span = 60.0, 55.0
-                r_inv_lo, r_inv_span = 115.0, 60.0
+                fcat = torch.where(uf < 0.25, 0, torch.where(uf < 0.58, 1, torch.where(uf < 0.85, 2, 3)))
+                p_lo_d, p_span_d = 45.0, 55.0
+                r_side_lo, r_side_span = 60.0, 52.0
+                r_inv_lo, r_inv_span = 110.0, 55.0
             else:
-                fcat = torch.where(uf < 0.22, 0, torch.where(uf < 0.44, 1, torch.where(uf < 0.72, 2, 3)))
-                p_lo_d, p_span_d = 48.0, 57.0
-                r_side_lo, r_side_span = 65.0, 53.0
+                fcat = torch.where(uf < 0.18, 0, torch.where(uf < 0.48, 1, torch.where(uf < 0.78, 2, 3)))
+                p_lo_d, p_span_d = 52.0, 58.0  # covers full tail-stand dead-zone [-110..-52 deg]!
+                r_side_lo, r_side_span = 68.0, 50.0
                 r_inv_lo, r_inv_span = 120.0, 58.0
             self.fallen_cat[ids] = fcat
 
             s_lr = torch.where(self.rand(n) < 0.5, -1.0, 1.0)
             roll_f = torch.where(
                 fcat <= 1,
-                (self.rand(n) * 2.0 - 1.0) * math.radians(38.0),
+                (self.rand(n) * 2.0 - 1.0) * math.radians(34.0),
                 torch.where(
                     fcat == 2,
                     s_lr * (math.radians(r_side_lo) + self.rand(n) * math.radians(r_side_span)),
                     s_lr * (math.radians(r_inv_lo) + self.rand(n) * math.radians(r_inv_span)),
                 ),
+            )
+            # Bias 40% of side-lying falls directly into the +32..+50 deg diagonal wedge dead-zone!
+            side_wedge = (fcat == 2) & (self.rand(n) < 0.40)
+            pitch_side = torch.where(
+                side_wedge,
+                math.radians(32.0) + self.rand(n) * math.radians(18.0),
+                (self.rand(n) * 2.0 - 1.0) * math.radians(45.0),
             )
             pitch_f = torch.where(
                 fcat == 0,
@@ -670,7 +682,7 @@ class E0V4FullDRRescueWarpGpu:
                 torch.where(
                     fcat == 1,
                     -(math.radians(p_lo_d) + self.rand(n) * math.radians(p_span_d)),
-                    (self.rand(n) * 2.0 - 1.0) * math.radians(42.0),
+                    pitch_side,
                 ),
             )
             yaw_f = (self.rand(n) * 2.0 - 1.0) * math.pi
@@ -848,7 +860,7 @@ class E0V4FullDRRescueWarpGpu:
             fr_new[:, g, 0] = self.nom_friction[g, 0] * (1.0 - s) + mu_tire * s
         mu_base = 0.01 + 0.11 * self.rand(n)  # SCUT [0.01, 0.12]
         fr_new[:, self.base_coll_gids, 0] = self.nom_friction[self.base_coll_gids, 0][None, :] * (1.0 - s1) + mu_base[:, None] * s1
-        mu_rol = 0.05 + 0.60 * self.rand(n)   # [0.05, 0.65]
+        mu_rol = 0.45 + 0.65 * self.rand(n)   # [0.45, 1.10] centered on real full-mesh 0.90 (never slippery 0.05!)
         fr_new[:, self.guide_gids, 0] = self.nom_friction[self.guide_gids, 0][None, :] * (1.0 - s1) + mu_rol[:, None] * s1
         self.friction[ids] = fr_new
 
@@ -1064,7 +1076,7 @@ class E0V4FullDRRescueWarpGpu:
         self.stats.zero_()
         with wp.ScopedStream(self.warp_stream):
             wp.capture_launch(self.graph, self.warp_stream)
-        self.slot.add_(8).remainder_(9)
+        self.slot.add_(8).remainder_(36)
         self.tick += 1
 
         broken = (
@@ -1228,38 +1240,46 @@ class E0V4FullDRRescueWarpGpu:
         lift_gate = ((upright - 0.50) / 0.45).clamp(0.0, 1.0)
         h_prog = ((rel_z - 0.12) / (self.height - 0.12).clamp_min(0.06)).clamp(0.0, 1.15)
         r_lift = 2.6 * lift_gate * h_prog + 1.2 * lift_gate * both_wheels.float()
+        # Wave B2: strong Mid-360 protection + anti-hard-stop / anti-overhead-trap rescue rewards!
+        q_r_now = torch.stack((self.p[:, self.qadr[1]], self.p[:, self.qadr[3]]), dim=1) - self.goal[[1, 3]]
+        dqr_max = torch.atan2(torch.sin(q_r_now), torch.cos(q_r_now)).abs().amax(dim=1)
         c_reg_rec = (
-            0.015 * act_diff[:, :4].square().sum(1)
+            0.018 * act_diff[:, :4].square().sum(1)
             + 0.008 * act_diff[:, 4:].square().sum(1)
+            + 0.004 * applied[:, :4].square().mean(1)
             + 0.0008 * qd_wh.square().sum(1).clamp_max(600.0)
-            + 0.06 * f_gim_self.clamp_max(50.0)
-            + 120.0 * (closure - 0.008).clamp_min(0.0).square()
+            + 0.45 * (f_gim_self - 2.0).clamp_min(0.0).clamp_max(80.0)
+            + 4.5 * (f_gim_self > 5.0).float()
+            + 0.14 * (f_gim_gnd - 20.0).clamp_min(0.0).clamp_max(150.0)
+            + 2.8 * (f_gim_gnd > 80.0).float()
+            + 200.0 * (closure - 0.005).clamp_min(0.0).square()
         )
         rew_recovering = r_right + r_unflip + r_lift - c_reg_rec
 
-        # Clean upright steady-state reward (strictly dominates rew_recovering: +12..+15.5/tick!)
-        is_stood_now = (upright >= 0.86) & (rel_z >= 0.205)
+        # Clean upright steady-state reward (strictly requires untangled legs dqr_max < 0.65!)
+        is_stood_now = (upright >= 0.88) & (rel_z >= 0.205) & (dqr_max < 0.65)
         rew_stood_up = (
-            8.0
+            8.5
             + 3.2 * torch.exp(-((rel_z - self.height).square()) / 0.0016)
             + 2.5 * torch.exp(-vx_b.square() / 0.06)
             + 1.0 * torch.exp(-wz_b.square() / 0.30)
             + 1.0 * both_wheels.float()
             - 0.04 * act_diff.square().sum(1)
-            - 0.06 * f_gim_self.clamp_max(50.0)
+            - 0.50 * (f_gim_self - 2.0).clamp_min(0.0).clamp_max(80.0)
+            - 4.5 * (f_gim_self > 5.0).float()
             - 0.002 * qd_wh.square().sum(1).clamp_max(400.0)
         )
 
-        # One-time milestone bonus after holding clean upright standup for 25 consecutive ticks (0.50 s)!
-        clean_stood = is_c4 & after_drop & (upright > 0.86) & (rel_z > 0.215) & (vx_b.abs() < 0.70) & (fz_l > 8.0) & (fz_r > 8.0)
+        # One-time milestone bonus: requires untangled legs (dqr_max < 0.55) AND zero gimbal self-hit!
+        clean_stood = is_c4 & after_drop & (upright > 0.88) & (rel_z > 0.215) & (vx_b.abs() < 0.50) & (dqr_max < 0.55) & (fz_l > 8.0) & (fz_r > 8.0) & (f_gim_self < 5.0)
         self.rescue_streak = torch.where(clean_stood, self.rescue_streak + 1, torch.zeros_like(self.rescue_streak))
         rescued_now = is_c4 & (self.rescue_streak == 25) & ~self.ep_rescued
         self.ep_rescued |= rescued_now
-        r_rescue_bonus = 20.0 * rescued_now.float()
+        r_rescue_bonus = 22.0 * rescued_now.float()
 
         rew_rescue = 0.05 * (torch.where(is_stood_now, rew_stood_up, rew_recovering) + r_rescue_bonus) * after_drop.float()
 
-        # Termination: NEVER terminate Cohort 4 on tilt/low-z/gimbal-ground OR early on success!
+        # Termination: tighten rescue closure limit to 12 mm (matches full-mesh mechanical safety!)
         min_z_allowed = torch.where(is_low_mode, torch.full_like(rel_z, 0.100), torch.full_like(rel_z, 0.125))
         failed_upright = (
             broken
@@ -1270,7 +1290,7 @@ class E0V4FullDRRescueWarpGpu:
             | (closure >= CLOSURE_LIMIT)
             | (f_gim_gnd > 5.0)
         )
-        failed_rescue = broken | (closure >= 0.025)
+        failed_rescue = broken | (closure >= 0.012)
         failed = torch.where(is_c4, failed_rescue, failed_upright)
         max_ticks = 260 if self.mode == "rescue" else 360
         timeout = self.tick >= max_ticks

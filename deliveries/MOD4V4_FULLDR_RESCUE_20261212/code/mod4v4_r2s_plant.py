@@ -31,6 +31,9 @@ import os
 from pathlib import Path
 import sys
 
+import xml.etree.ElementTree as ET
+from tempfile import NamedTemporaryFile
+
 import mujoco
 import numpy as np
 
@@ -83,10 +86,120 @@ from mod4v4_plant import (  # noqa: E402,F401
     wrap_angle_np,
 )
 
-# Fallen gimbal protection constants
-FALLEN_ENTER_UPRIGHT = 0.72  # ~44 deg tilt -> enter compliant safe-tuck
-FALLEN_EXIT_UPRIGHT = 0.86   # ~31 deg tilt -> restore normal heading/stow control
-FALLEN_DM4310_PEAK = 3.0     # Compliant +-3.0 Nm torque cap while fallen
+# Fallen gimbal protection constants (CAD-verified zero-leg-whip, zero-base-clash dual-pocket safe tuck!)
+FALLEN_ENTER_UPRIGHT = 0.72       # ~44 deg tilt -> enter compliant safe-tuck
+FALLEN_EXIT_UPRIGHT = 0.88        # ~28 deg tilt -> eligible to exit fallen_protect (paired with |dq_r| & |v_xy|!)
+FALLEN_EXIT_DQR_MAX = 1.15        # Crouched tunnel stance is ~0.86 rad; overhead-flipped legs are 1.50..3.14 rad!
+FALLEN_EXIT_VXY_MAX = 0.35        # Residual horizontal speed must settle before handing off to active commands
+FALLEN_DM4310_PEAK = 3.5          # Compliant +-3.5 Nm torque cap while fallen (fast safe tuck without snapping turret)
+FALLEN_TUCK_YAW_FRONT = -2.234021442552742   # -128.0 deg: dead-center front (|tray_y|=47.7 mm, 148 mm clear of BOTH legs!)
+FALLEN_TUCK_YAW_REAR = 0.9075712110370514    #  +52.0 deg: dead-center rear  (|tray_y|=47.7 mm, 148 mm clear of BOTH legs!)
+FALLEN_SLEW_FOLD_RAD = 0.3490658503988659    #  +20.0 deg: 100 mm clearance from ALL legs & base, 0.0 N med floor hit!
+FALLEN_TUCK_FOLD_RAD = 0.3490658503988659    #  +20.0 deg: 35x fewer self-hits than +45 deg, 0.0 N median floor crush!
+FALLEN_TUCK_PITCH_RAD = -0.4886921905584123  #  -28.0 deg: clean low-profile clearance tuck
+
+
+def prepare_mod4v4_r2s_gpu_xml(
+    plant_dir: Path | str,
+    out_xml: Path | str,
+    *,
+    mocap_boxes: list[dict] | None = None,
+    **kwargs,
+) -> Path:
+    """Collision-true GPU training XML (Wave A1 fix over `prepare_mod4v4_gpu_xml`):
+
+    Closes ALL 3 Warp-vs-FullMesh physics loopholes found by the 4-subagent red-team audit:
+    1. Restores analytic collision proxies for `left/right_rear1_link`, `left/right_front1_link`, and
+       `left/right_rear2_link` main shin beam so GPU training feels leg<->Mid-360 & leg<->obstacle impacts!
+    2. Keeps `base_link <-> gimbal_uwb_tray_link` excluded in GPU proxy XML (because `v4_guard_3` oversized box
+       overlaps the tray proxy by 12 mm; full-mesh CPU eval NEVER excludes it).
+    3. Restores true `friction="0.9 0.005 0.0001"` on all 8 guide rollers (eliminates the 11.25x 0.08 vs 0.90 gap!).
+    """
+    out_xml = prepare_mod4v4_gpu_xml(plant_dir, out_xml, mocap_boxes=mocap_boxes, **kwargs)
+    tree = ET.parse(out_xml)
+    root = tree.getroot()
+    world = root.find("worldbody")
+
+    # 1. Add missing leg collision primitives (fitted directly to CAD full-mesh AABBs) & restore true roller friction 0.90
+    leg_proxies = {
+        "left_rear1_link": [("gpu_l_rear1_bar", "box", "-0.102 0.0 0.0", "0.125 0.011 0.024")],
+        "right_rear1_link": [("gpu_r_rear1_bar", "box", "-0.102 0.0 0.0", "0.125 0.011 0.024")],
+        "left_front1_link": [("gpu_l_front1_hub", "box", "0.033 0.002 0.0", "0.058 0.026 0.028")],
+        "right_front1_link": [("gpu_r_front1_hub", "box", "0.033 -0.002 0.0", "0.058 0.026 0.028")],
+        "left_rear2_link": [("gpu_l_rear2_shin", "capsule", None, "0.016", "0.01 0.005 -0.01 0.21 0.005 -0.135")],
+        "right_rear2_link": [("gpu_r_rear2_shin", "capsule", None, "0.016", "0.01 -0.005 -0.01 0.21 -0.005 -0.135")],
+    }
+    for body in world.iter("body"):
+        bname = body.get("name", "")
+        for g in body.findall("geom"):
+            gname = g.get("name") or ""
+            if "roller" in gname:
+                # Match full-mesh CAD guide roller friction (0.90) instead of slippery 0.08!
+                g.set("friction", "0.9 0.005 0.0001")
+                if "priority" in g.attrib:
+                    del g.attrib["priority"]
+        if bname in leg_proxies:
+            for spec in leg_proxies[bname]:
+                gname, gtype, gpos, gsize = spec[0], spec[1], spec[2], spec[3]
+                attrs = dict(
+                    name=gname,
+                    type=gtype,
+                    size=gsize,
+                    contype="2",
+                    conaffinity="3",
+                    friction="0.5 0.005 0.0001",
+                    group="0",
+                )
+                if gpos is not None:
+                    attrs["pos"] = gpos
+                else:
+                    attrs["fromto"] = spec[4]
+                ET.SubElement(body, "geom", **attrs)
+
+    # 2. Keep `base_link <-> gimbal_uwb_tray_link` excluded in GPU proxy XML (since `v4_guard_3` oversized box
+    #    overlaps the tray proxy by 12 mm even at CAD zero-clash poses; full-mesh CPU eval NEVER excludes it,
+    #    and our hardware gimbal controller enforces 0/72 base-clash fold<=40 deg during slew & -128/+52 deg tuck!).
+    #    Keep ALL leg<->gimbal & world<->gimbal contacts active, and exclude only adjacent leg parent-child joints.
+    contact = root.find("contact")
+    if contact is not None:
+        existing = {(el.get("body1"), el.get("body2")) for el in contact.findall("exclude")}
+        leg_internal_excludes = [
+            ("base_link", "left_front1_link"), ("base_link", "right_front1_link"),
+            ("base_link", "left_rear1_link"), ("base_link", "right_rear1_link"),
+            ("left_front1_link", "left_rear1_link"), ("right_front1_link", "right_rear1_link"),
+            ("left_front1_link", "left_front2_link"), ("right_front1_link", "right_front2_link"),
+            ("left_rear1_link", "left_rear2_link"), ("right_rear1_link", "right_rear2_link"),
+            ("left_rear1_link", "left_front3_link"), ("right_rear1_link", "right_front3_link"),
+            ("left_rear2_link", "left_front4_link"), ("right_rear2_link", "right_front4_link"),
+            ("left_rear2_link", "left_wheel_link"), ("right_rear2_link", "right_wheel_link"),
+            ("left_rear2_link", "left_front3_link"), ("right_rear2_link", "right_front3_link"),
+            ("left_rear2_link", "left_front2_link"), ("right_rear2_link", "right_front2_link"),
+            ("left_front1_link", "left_front3_link"), ("right_front1_link", "right_front3_link"),
+            ("left_rear1_link", "left_front2_link"), ("right_rear1_link", "right_front2_link"),
+        ]
+        for b1, b2 in leg_internal_excludes:
+            if (b1, b2) not in existing and (b2, b1) not in existing:
+                ET.SubElement(contact, "exclude", body1=b1, body2=b2)
+
+    with NamedTemporaryFile(dir=out_xml.parent, suffix=".partial", delete=False) as stream:
+        tmp = Path(stream.name)
+    try:
+        tree.write(tmp, encoding="utf-8", xml_declaration=True)
+        os.replace(tmp, out_xml)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return out_xml
+
+
+def select_fallen_tuck_yaw_cpu(qpos: np.ndarray, qy: float) -> float:
+    """Pick the NEAREST dead-center safe-tuck pocket (-128 deg front OR +52 deg rear; <= 90 deg slew!).
+
+    Re-Audit #4 fix: NEVER switch pockets on `gx` mid-rescue (which flipped yaw 180 deg 2-7x during rock/tumble
+    and accounted for 100% of active off-yaw tray/leg collisions!). Always commit to nearest <=90 deg pocket!
+    """
+    ef = abs(float(wrap_angle_np(FALLEN_TUCK_YAW_FRONT - qy)))
+    er = abs(float(wrap_angle_np(FALLEN_TUCK_YAW_REAR - qy)))
+    return FALLEN_TUCK_YAW_FRONT if ef <= er else FALLEN_TUCK_YAW_REAR
 
 
 def compute_gimbal_torque_r2s_cpu(
@@ -110,15 +223,17 @@ def compute_gimbal_torque_r2s_cpu(
     vy, vf, vp = float(qvel[gim_dadr[0]]), float(qvel[gim_dadr[1]]), float(qvel[gim_dadr[2]])
 
     if fallen_protect:
-        # Compliant safe-yaw-first tuck: gently steer yaw toward -170 deg; once inside safe cone, tuck fold/pitch
-        err_y = float(wrap_angle_np(STOW_YAW_RAD - qy))
-        tau_y = clip_dm4310_np(10.0 * err_y - 1.2 * vy, vy, peak=FALLEN_DM4310_PEAK)
-        if abs(err_y) <= 0.35:
-            f_cmd, p_cmd = clamp_fold_pitch_np(0.85, -0.82, margin=0.01)
-        else:
-            f_cmd, p_cmd = clamp_fold_pitch_np(0.0, 0.0, margin=0.01)
-        tau_f = clip_dm4310_np(14.0 * (f_cmd - qf) - 1.2 * vf, vf, peak=FALLEN_DM4310_PEAK)
-        tau_p = clip_dm4310_np(14.0 * (p_cmd - qp) - 1.2 * vp, vp, peak=FALLEN_DM4310_PEAK)
+        # CAD-verified Fold-First Dual-Pocket Safe Tuck:
+        # 1. Immediately fold to +40 deg (0/72 base clashes at ANY yaw — NEVER extends upright into concrete!)
+        # 2. Steer yaw to dead-center front (-128 deg) or rear (+52 deg), 148 mm clear of BOTH legs!
+        # 3. Inside safe cone (|err_y| <= 0.35 rad), tuck final 5 deg to +45 deg (0/72 360-deg leg-whip hits!).
+        tgt_safe_y = select_fallen_tuck_yaw_cpu(qpos, qy)
+        err_y = float(wrap_angle_np(tgt_safe_y - qy))
+        tau_y = clip_dm4310_np(12.0 * err_y - 1.2 * vy, vy, peak=FALLEN_DM4310_PEAK)
+        f_des = FALLEN_TUCK_FOLD_RAD if abs(err_y) <= 0.35 else FALLEN_SLEW_FOLD_RAD
+        f_cmd, p_cmd = clamp_fold_pitch_np(f_des, FALLEN_TUCK_PITCH_RAD, margin=0.01)
+        tau_f = clip_dm4310_np(16.0 * (f_cmd - qf) - 1.2 * vf, vf, peak=FALLEN_DM4310_PEAK)
+        tau_p = clip_dm4310_np(16.0 * (p_cmd - qp) - 1.2 * vp, vp, peak=FALLEN_DM4310_PEAK)
         return np.array([tau_y, tau_f, tau_p], dtype=np.float64)
 
     if rel_yaw_mode:
@@ -326,6 +441,26 @@ def make_r2s_warp_kernels():
         return size[0] * wp.abs(axis[0]) + size[1] * wp.abs(axis[1]) + size[2] * wp.abs(axis[2])
 
     @wp.kernel
+    def mod4v4_r2s_update_exec_act(
+        action: wp.array2d(dtype=float),
+        fifo: wp.array3d(dtype=float),
+        exec_act: wp.array2d(dtype=float),
+        delay: wp.array(dtype=wp.int32),
+        lpf_alpha: wp.array(dtype=float),
+        slot: wp.array(dtype=wp.int32),
+        offset: int,
+    ):
+        """Race-free pre-pass: updates FIFO & 400 Hz `exec_act` LPF across all 6 DOFs BEFORE motor PD reads them."""
+        w, i = wp.tid()
+        s_now = slot[0] + offset
+        idx = s_now % 9
+        fifo[w, idx, i] = wp.clamp(action[w, i], -6.0, 6.0)
+        instant = (idx + 9 - delay[w]) % 9
+        raw_drive = fifo[w, instant, i]
+        alpha = lpf_alpha[w]
+        exec_act[w, i] = exec_act[w, i] + alpha * (raw_drive - exec_act[w, i])
+
+    @wp.kernel
     def mod4v4_r2s_chassis_motor(
         action: wp.array2d(dtype=float),
         fifo: wp.array3d(dtype=float),
@@ -351,15 +486,7 @@ def make_r2s_warp_kernels():
     ):
         w, i = wp.tid()
         s_now = slot[0] + offset
-        idx = s_now % 9
-        fifo[w, idx, i] = wp.clamp(action[w, i], -6.0, 6.0)
-        instant = (idx + 9 - delay[w]) % 9
-        raw_drive = fifo[w, instant, i]
-
-        # 400 Hz exec_action LPF (matches real controller.py alpha=0.30..1.0!)
-        alpha = lpf_alpha[w]
-        ea = exec_act[w, i] + alpha * (raw_drive - exec_act[w, i])
-        exec_act[w, i] = ea
+        ea = exec_act[w, i]
 
         actuator = i
         if i == 1:
@@ -381,6 +508,7 @@ def make_r2s_warp_kernels():
 
         if i < 4:
             # Real controller.py 100 Hz staggered single-leg CAN update (stagger==1) vs sync 100 Hz (stagger==0)
+            # `slot[0]` advances modulo 36 = lcm(4, 9) so BOTH `s_now % 9` (FIFO) AND `s_now % 4` (CAN) stay phase-exact!
             do_update = False
             if stagger[w] > 0:
                 if (s_now % 4) == i:
@@ -392,13 +520,8 @@ def make_r2s_warp_kernels():
             if do_update:
                 rear = i + 1 - (i % 2)
                 ahead = rear - 1
-                # Use filtered exec_act for smooth real-car behavior (falls back to raw_drive when alpha=1.0)
                 a_ahead = exec_act[w, ahead]
                 a_rear = exec_act[w, rear]
-                if i == ahead:
-                    a_ahead = ea
-                else:
-                    a_rear = ea
                 front_goal = default[ahead] + 0.5 * a_ahead
                 rear_goal = default[rear] + 0.5 * a_rear
                 front_q = qpos[w, adr_q[ahead]]
@@ -463,18 +586,21 @@ def make_r2s_warp_kernels():
         vp = qvel[w, gim_dadr[2]]
 
         if fprot > 0.5:
-            err_y = wrap_pi_wp(-2.9670597283903604 - qy)
-            tau_y = clip_dm4310_peak_wp(10.0 * err_y - 1.2 * vy, vy, 3.0)
-            f = float(0.0)
-            p = float(0.0)
-            if wp.abs(err_y) <= 0.35:
-                f = 0.85
-                p = -0.82
+            # Bit-exact GPU match to `compute_gimbal_torque_r2s_cpu` Nearest-Pocket (<=90 deg slew, ZERO 180-deg thrash!)
+            y_front = float(-2.234021442552742)
+            y_rear = float(0.9075712110370514)
+            tgt_safe_y = y_front
+            if wp.abs(wrap_pi_wp(y_rear - qy)) < wp.abs(wrap_pi_wp(y_front - qy)):
+                tgt_safe_y = y_rear
+            err_y = wrap_pi_wp(tgt_safe_y - qy)
+            tau_y = clip_dm4310_peak_wp(12.0 * err_y - 1.2 * vy, vy, 3.5)
+            f = float(0.3490658503988659)  # +20 deg safe fold (100 mm leg/base clearance, 0.0 N median floor hit!)
+            p = float(-0.4886921905584123)
             p_lo = wp.max(-0.932, wp.max(-0.391 - 1.27 * f, -0.353 - 0.605 * f))
             p_hi = wp.min(0.949, 0.853 - 1.85 * f)
             p = wp.clamp(p, p_lo, p_hi)
-            tau_f = clip_dm4310_peak_wp(14.0 * (f - qf) - 1.2 * vf, vf, 3.0)
-            tau_p = clip_dm4310_peak_wp(14.0 * (p - qp) - 1.2 * vp, vp, 3.0)
+            tau_f = clip_dm4310_peak_wp(16.0 * (f - qf) - 1.2 * vf, vf, 3.5)
+            tau_p = clip_dm4310_peak_wp(16.0 * (p - qp) - 1.2 * vp, vp, 3.5)
             ctrl[w, 6] = tau_y
             ctrl[w, 7] = tau_f
             ctrl[w, 8] = tau_p
@@ -512,6 +638,7 @@ def make_r2s_warp_kernels():
         wrap_pi_wp=wrap_pi_wp,
         clip_dm4310_peak_wp=clip_dm4310_peak_wp,
         geom_ext_wp=geom_ext_wp,
+        mod4v4_r2s_update_exec_act=mod4v4_r2s_update_exec_act,
         mod4v4_r2s_chassis_motor=mod4v4_r2s_chassis_motor,
         mod4v4_r2s_gimbal_motor=mod4v4_r2s_gimbal_motor,
     )

@@ -1,0 +1,94 @@
+# Independent Red-Team Re-Audit #2 Report: Operator Logic & Multi-Expert Router Re-Fuzzer (`MOD4V4_FULLDR_RESCUE_20261212` Wave A–D)
+
+**Verdict: FAIL (Partial Remediation — Core Router/Tunnel/Key-Race Fixes Verified, BUT `plat380` 0/12, Self-Collisions/Group-B Spin Regressed, and 2 New `fallen_protect` Deadlock Regressions Introduced)**  
+**Campaign Scope**: All **163 unique adversarial operator/router scenarios (Groups A–F)** re-executed via **brand-new live-runtime harness** `redteam/s2_fuzzer/reaudit_fuzz_v2.py` importing the **actual live `Mod4v4R2SUnifiedPolicy` & `Mod4v4R2SNavSimulation`** from [mod4v4_r2s_runtime.py](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/code/mod4v4_r2s_runtime.py) and the **new Wave A–D `deliverable/` weights** on unmodified full-mesh 400 Hz CPU MuJoCo (`lc01@10.24.0.72`, `CUDA_VISIBLE_DEVICES=""`, 16 CPU workers, `OMP_NUM_THREADS=1`, **376 total simulations** in `68.5 s`: 163 Nominal CAD + 163 Real-Car DR `-45 mm / +2.5° / Kd=1.2 / LPF 0.30 / 100 Hz stagger / 400 Hz SpotAnchor / μ=0.65` + 36 Real-Car DR `+45 mm / -2.5° / Kd=1.2 / μ=0.65` + 14 `GatedOrinE0V4` ONNX-parity checks).  
+**Before Baseline**: [redteam_02_operator_fuzzer.md](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/reports/redteam_02_operator_fuzzer.md) / [redteam_02_operator_fuzzer.json](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/reports/redteam_02_operator_fuzzer.json)  
+**Full Structured Re-Audit JSON**: [reaudit_02_operator_fuzzer.json](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/reports/reaudit_02_operator_fuzzer.json)
+
+> **Harness Integrity Check**: The pre-Wave-A script `redteam/s2_fuzzer/fuzz_operator_router.py` (dated Dec 12) copied the old `play_mod4v4_r2s_wasd.py` router logic into `InstrumentedR2SPolicy` and imported `JumpWarpPerceptionActorV4` instead of `JumpWarpPerceptionActorV4R2S`. We therefore created `redteam/s2_fuzzer/reaudit_fuzz_v2.py`, which exercises **zero copied router/gimbal/ceiling/DR logic** — only passive telemetry observers on live `Mod4v4R2SUnifiedPolicy.act` and `mujoco.mj_step` around live `Mod4v4R2SNavSimulation.step()`, using **100% identical pass/fail predicates** to Red-Team #2.  
+> *(Packaging note: on the Linux server `10.24.0.72`, `MOD4V4_POSTTRAIN_20261204/code` does not include the Windows player modules `mod4v4_mid360_sim.py` / `play_mod4v4_lidar_nav_wasd.py`; we staged those read-only baseline files into `redteam/s2_fuzzer/base_deps/` so `code/mod4v4_r2s_runtime.py` and `code/play_mod4v4_r2s_wasd.py` executed 100% unmodified.)*
+
+---
+
+## 1. Executive Before-vs-After Pass/Fail Matrix (Groups A–F)
+
+| Group | Focus | Nominal CAD (`Before → After`) | Real-Car DR `-45mm/+2.5°` (`Before → After`) | Real-Car DR `+45mm/-2.5°` (`Before → After`) | False `g_leg` Rescue (No-Fall, Nom / DR-) | False `g_tilt` Rescue (No-Fall, Nom / DR-) | `ovr` Mid-Op Kills (Nom / DR-) | Self-Hits (Nom / DR-) | Roof Hits (Nom / DR-) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **A** | Violent WASD, Height Spam & `e0.pt` vs `E0_v4_r2s` | 24/28 → **27/28** (+3) | 22/28 → **25/28** (+3) | 6/6 → **6/6** (0) | 1→**0** / 0→**0** | 2→**0** / 1→**0** | 0→0 / 0→0 | 2→**1** / 5→**3** | 0→0 / 0→0 |
+| **B** | Small-Top Spin (`X`) Combos & Ramp/Kick | 22/26 → **19/26** (**-3**) | 17/26 → **9/26** (**-8**) | 4/6 → **5/6** (+1) | 1→**0** / 2→**0** | 1→3 / 4→5 | 0→0 / 0→0 | 3→**5** / 8→**16** | 0→0 / 0→0 |
+| **C** | Stair Aborts, Weird Angles, Descents & Walls | 38/39 → **36/39** (**-2**) | 30/39 → **31/39** (+1) | 5/6 → **6/6** (+1) | 1→**0** / 3→**2** | 11→18 / 7→4 | 0→0 / 1→**0** | 0→**2** / 7→**8** | 0→0 / 0→0 |
+| **D** | Jump (`E_jump`) Edge Combos, Bridges & `plat380` | 14/32 → **18/32** (+4) | 14/32 → **18/32** (+4) | 3/7 → **3/7** (0) | 5→**0** / 6→**0** | 2→3 / 9→6 | 9→**3** / 9→**5** | 10→10 / 14→**10** | 0→0 / 0→0 |
+| **E** | 250 mm Tunnel Edge Cases & Rescue Hunt | 13/22 → **16/22** (+3) | 13/22 → **17/22** (+4) | 3/6 → **2/6** (**-1**) | 3→**1** / 8→**1** | 3→2 / 4→7 | 0→0 / 0→0 | 1→1 / 2→**4** | 5→**1** / 6→**2** |
+| **F** | Mid-360 / Perception Fault Injection | 12/16 → **13/16** (+1) | 12/16 → **13/16** (+1) | 3/5 → **3/5** (0) | 3→**0** / 6→**0** | 2→3 / 1→6 | 1→1 / 1→**0** | 3→**2** / 2→**1** | 0→0 / 0→0 |
+| **TOTAL** | **163 Unique Scenarios (362 Main Runs)** | **123/163 (75.5%) → 129/163 (79.1%, +6)** | **108/163 (66.3%) → 113/163 (69.3%, +5)** | **24/36 (66.7%) → 25/36 (69.4%, +1)** | **14→1 / 25→3** (**-90%**) | **21→29 / 26→28** | **10→4 / 11→5** (**-57%**) | **19→21 / 38→42** | **5→1 / 6→2** |
+
+- **Combined 362 Main Runs**: `255/362 (70.4%)` → **`267/362 (73.8%, +12 net = +35 fixed, -23 regressed)`**.
+- **Orin NX Gated ONNX (`GatedOrinE0V4` matching `deliverable/e0_v4_r2s_symmetric.onnx` to `7.6e-6`)**: **6/7 Nominal (85.7%)**, **5/7 Real-DR- (71.4%)** across `A23–A28` & `E21` (still fails `A25` Nom/DR- and `A28` DR-; `deliverable/ORIN_EXPORT_VERIFY.json` itself records `"passed": false`).
+
+---
+
+## 2. Targeted Bug-by-Bug Verification Verdict
+
+| Target Bug / Scenario | Before (`redteam_02`) | After (`reaudit_02` Live Runtime) | Verdict |
+| :--- | :--- | :--- | :---: |
+| **P0-2 · Tunnel `Space`/`F` Smash** (`E10`, `E11`, `E12`, `D17`, `D18`) | `E10`: 1,635/1,650 roof hits; `E11`: 625/647; `E12`: 4,227/4,215; `D17`: 26/38 self-hits; `D18`: 33/49 self-hits | **`E10`, `E11`, `E12`, `D17` ALL PASS (0 roof hits, 0 self-hits!)**. **HOWEVER `D18_toggle_F_mid_air` STILL FAILS** (`37` Nom / `81` DR- self-hits, `right_tire<->v4_guard_2`, `2,751 N`): [mod4v4_r2s_runtime.py:410](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/code/mod4v4_r2s_runtime.py#L410) only blocks `F` under `ceiling < 0.45`, NOT when `self.policy.jump_active` is True! | **PARTIAL** (Tunnel FIXED; Mid-Air `F` OPEN) |
+| **P0-3 · 1 kHz `poll_keys()` Race & `K`/`B` Collision** (`play_mod4v4_r2s_wasd.py`) | `tick()` polled Win32 `GetAsyncKeyState` at 1 kHz before 50 Hz gate; multi-fired `G`/`K` 10–20×; `K` collided with pitch-down; `close_stale()` omitted R2S | **FIXED (programmatically verified)**: `tick()` no longer overridden; `poll_keys()` runs strictly inside `super().tick()`'s 50 Hz gate (`0` calls during 19 ms gap, `0x0001` latch preserved, `1×` fire per press, `0×` while held). Kick remapped to `B`; `K` held fires `0` kicks. **Residual P2**: `close_stale_r2s()` ([play_mod4v4_r2s_wasd.py:41-50](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/code/play_mod4v4_r2s_wasd.py#L41-L50)) omits `python.exe` filter, parent/ancestor PID protection, and child PowerShell `$PID` exclusion (can kill its own launcher/PowerShell!); `select_gimbal_mode()` still not overridden (HUD `"折叠过洞 F"` bypasses ceiling guard). | **FIXED** *(minor P2 in `close_stale_r2s` & HUD `F`)* |
+| **P0-5 · `fire_dist` Brake, `fallen_override`, `D24`, `plat380`, `bridge270`, Steer Jumps** | `D24` Nom failed (`end_x=3.69`); `D25` DR- bounced (`0.83`); `plat380` `0/12` (`22.6–37.6 cm`); `D13/D14` `0/4` (`241` self-hits); `r2s_override` killed `E_jump` 8/10/2× & `E_stair` 2/1/0× | **`fire_dist` brake restored**: `D24 [Nom]` clears (`end_x=5.35, peak=30.2 cm`) and `D25 [DR-]` clears (`end_x=5.04, peak=36.7 cm`), **BUT** `D23–D25 [Nom]` still fail on `1` self-hit each (`left_front3<->gimbal_uwb_tray_link_03`, `229–630 N`) and `D23/D24 [DR-]` still fall (`end_x=3.08/3.24`, `64` self-hits on `D24`). **`fallen_override` hysteresis (`0.50`/`0.55`)** cut mid-op kills `10→4` Nom / `11→5` DR- (`0` stair kills in C–E; remaining `kj=1` happen *after* wall capsize `<0.50`), syncs `self.history`, and resets `jump_pulse=0`. **`plat380` STILL `0/12` FAIL**: peak height improved (`36.1–40.6 cm`), but jumps fire too early/short (apex at `x=3.33 m`, hits `x=3.50 m` wall at `x=3.49 m` and flips backward). **`D13/D14` STILL `0/4` FAIL** (`0.0 cm`, now cleanly blocked by `abs(cmd_wz) > 1.5`, eliminating the 241 self-hits). | **PARTIAL** (`plat380` `0/12` & `bridge270` self-hits/DR OPEN) |
+| **P0-6 · `E08` Reverse Exit & `E09`/`E17` Spin Livelock** | `E08 [Nom]`: `1,385` roof hits (`3,358 N`, jammed `x=1.94`); `E09/E17`: infinite livelock at `x=4.58–4.71, z=0.14` | **`E08` roof wedge FIXED (`1,385 → 0` roof hits Nom; DR- PASS `x=-1.08`)!** However `E08 [Nom]` still marginally fails (`end_x=1.64` vs `<1.60`) because stand-up pitch surge (`vx=+0.51` at `t=240`) drifts back into the `±0.62 m` ceiling envelope and re-stows once. **`E09/E17` livelock broken (`0` roof hits, exits to `x=5.17–6.90 m`)**, **BUT all 4 STILL FAIL** `SILENT_SPIN_EXPLODED_AT_TUNNEL_EXIT` (`max_wz=8.00 / 10.38 rad/s`) because pressing `X` while stowed is not blocked/cleared — and `E17 [DR-]` **FALLS** (`up=0.53`, `167` self-hits, `3,575 N`) when silent `10 rad/s` spin erupts post-exit! Also `q_fold < 0.22 rad` still drops the unfold guard early while `q_yaw=-165°` (`cvx` flips to `-0.42` briefly at `t=200–210`). | **PARTIAL** (Wedge/livelock gone; `E09/E17` silent spin & `E08` Nom 4 cm short OPEN) |
+| **P1-2 · `C38` SpotAnchor Stair Leak** | `C38 [DR-]`: `175/200` ticks in `E_stair` with zero keys (`anc_max=0.350`) | **100% FIXED**: `0` ticks in `E_stair` on BOTH Nominal & DR- (`PASS/PASS`). Honest 400 Hz `SpotAnchor` clamp (`±0.120 m/s`) verified. | **FIXED** |
+| **P1-3 · `A18` Follow-Mode Dead `A`/`D`** | `y_disp = 0.001 m` on Nom & DR- (`FAIL/FAIL`) | **100% FIXED**: `y_disp = 0.900 m` (Nom) / `0.723 m` (DR-), `yaw = 44.5° / 44.9°`, `0` hits (`PASS/PASS`). | **FIXED** |
+| **P1-4 · `D27` Turn-Away Jump & `fallen_protect` Exit Gate** | `D27`: `75/73` false obstacle vault ticks (`FAIL/FAIL`); `fallen_protect`: false tuck in 2/9/1 runs | **`D27` 100% FIXED** (`0` false vault ticks, `PASS/PASS`). **HOWEVER, the new `fallen_protect` exit gate (`|dq_r| < 0.55 AND v_xy < 0.35`) CAUSED TWO NEW CRITICAL REGRESSIONS (see Section 3: P0-7 `E06` 3,023 roof hits & P1-7 11-case driving/spin deadlock)!** | **D27 FIXED / `fallen_protect` REGRESSED** |
+| **`upright_gate` Tunnel `\|dq_r\|` False Triggers** (`E01–E07`, `E22`) | Tunnel approaches hit `\|dq_r\|=1.053–1.142` (`g_leg < 1.0`, up to `24.8%` rescue); total non-falling `g_leg` false triggers: `14` Nom / `25` DR- / `3` DR+ | **TUNNELS 100% FIXED**: Raising `\|dq_r\|` knee to `1.25..1.45 rad` gave **`g_leg = 1.000` (`0` false `g_leg` ticks) across ALL 16 `E01–E07, E22` Nom + DR- runs!** Total non-falling `g_leg` runs slashed **`14 → 1` Nom (-93%)**, **`25 → 3` DR- (-88%)**, **`3 → 0` DR+ (-100%)** (only extreme `\|dq_r\|=1.75–2.27` on `E16/C17/C18` remain). *(Note: `g_tilt` false triggers rose `21 → 29` Nom, `26 → 28` DR-.)* | **FIXED (Tunnels)** |
+| **Group F (`F01–F08` Fault Injection & `F09–F16`)** | `F01–F08`: `16/16` PASS (Nom+DR-); `F11`: `4/8` self-hits; `F12`: `0/3`; `F15`: `0/2`; `F16`: `0/2` | `F01–F03, F05–F09`: **100% PASS** (Nom+DR-); **`F11` FIXED** (`0/0` self-hits, PASS/PASS); **`F16 [Nom]` FIXED** (PASS; DR- still short `x=3.13`). **1 regression**: `F04_phantom_gstep_dbl400 [Nom]` regressed PASS → FAIL (`FELL@t=151, up=0.49, 1 self-hit, ks=1`). `F12` (`0/3`) and `F15` (`0/2`) unchanged. | **MOSTLY PASS** (`F04` Nom regressed; `F11` fixed) |
+| **`E02_tunnel_approach_v18_h42`** | `PASS` (Nom & DR-) | **NEW MINOR REGRESSION (Nom)**: `E02 [Nom]` clipped entry lintel (`5` roof hits on `v4_guard_3`) due to crouch velocity surge (`vx=1.99 m/s, z=0.34` at `x=1.66 m`); `E02 [DR-]` PASS (`0` hits). | **REGRESSED (Nom)** |
+| **P0-1 · Distilled Student (`deliverable/e0.pt` & ONNX)** | `A24`, `A25`, `A26`, `A28 [DR-]`, `E21` all flipped/hit roof (`3/7` Nom, `2/7` DR-) | **Improved to `5/7` Nom, `4/7` DR-** (`e0.pt`) / **`6/7` Nom, `5/7` DR-** (`GatedOrinE0V4`): **`A24`, `A26`, `E21` FIXED (0 hits!)**, but **`A25` (152 self-hits Nom, FELL DR-) & `A28` (FELL DR-) STILL FAIL**. | **PARTIAL** |
+| **P0-4 · Mid-360 Pod vs Leg Self-Hits & Group B Spin** | Self-hits: `19` Nom / `38` DR- / `7` DR+; Group B: `22/26` Nom, `17/26` DR- | **REGRESSED**: Self-hits rose to **`21` Nom / `42` DR-** (`7` DR+). **Group B dropped `22/26 → 19/26` Nom (-3) and `17/26 → 9/26` DR- (-8)** with 6 new DR- spin-translate falls (`B12, B13, B15, B17, B19, B22`) and doubled DR- self-hits (`8 → 16`, up to `1,019` hits on `B01 DR-` & `5,031.5 N` on `B11 Nom`)! | **REGRESSED** |
+
+---
+
+## 3. New Regressions & Remaining Blockers (Forensic Root Causes)
+
+### Brand-New Regressions Introduced in Wave A–D
+
+1. **NEW P0-7 · `fallen_protect` Exit Gate (`|dq_r| < 0.55`) Permanently Traps Crouched Tunnel Robot & Unfolds Turret Into Roof (`E06 [DR-]`: `8 → 3,023` Roof Hits!)**
+   - **Location**: [mod4v4_r2s_runtime.py:419-428](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/code/mod4v4_r2s_runtime.py#L419-L428), [mod4v4_r2s_plant.py:92,97-98,228-240](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/code/mod4v4_r2s_plant.py#L92).
+   - **Verified Trace (`E06_tunnel_approach_rev_S14 [DR-]`)**: At `t=60`, robot is stowed (`qy=-174°, qf=+50.1°`). A brief pitch dip (`min_up=0.667 < 0.72` near `t=65`) latches `fallen_protect = True` and `fallen_override = True`. By `t=110..360`, the robot is **100% upright (`up = 1.00`)** and crouched at `h=0.135 m` under the tunnel approach — where normal tunnel crouch sits at **`|dq_r| = 0.86 rad > FALLEN_EXIT_DQR_MAX (0.55)`**! Because `|dq_r|` can never drop below `0.55` while crouched, `fallen_protect` stays trapped `True` for **357 ticks**, overriding the `+54.5°` tunnel stow with **`FALLEN_TUCK_FOLD_RAD = +20.0°` (`-128°` yaw)** — unfolding `gimbal_pitch_link` straight into the 250 mm tunnel lintel at `x=2.09 m` for **3,023 roof hits**!
+   - **Fix**: Never let `fallen_protect` override an active `auto_stow` (`ceiling < 0.34`) when `upright > 0.85`, AND scale `FALLEN_EXIT_DQR_MAX` when crouched (`cmd_h < 0.20` -> allow `|dq_r| < 1.20`!).
+
+2. **NEW P1-7 · Self-Sustaining Deadlock Between `fallen_protect` (`+20°/+52°`, `v_xy < 0.35`) and `_safe_step_command` Unfold Guard (`q_fold > 0.22 & |q_yaw| > 0.65`) Across 11 Non-Falling Runs!**
+   - **Location**: [mod4v4_r2s_runtime.py:222-225,423](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/code/mod4v4_r2s_runtime.py#L222-L225), [mod4v4_r2s_plant.py:93-98](file:///F:/RMPOLAR-RL/MOD4V4_FULLDR_RESCUE_20261212/code/mod4v4_r2s_plant.py#L93-L98).
+   - **Verified Trace (`B09_spin_from_h42_wz10 [Nom]`)**: A transient tilt dip (`min_up=0.588`) latches `fallen_protect = True`, commanding `FALLEN_TUCK_FOLD_RAD = +20.0° (0.349 rad > 0.22)` and `FALLEN_TUCK_YAW_REAR = +52.0° (0.908 rad > 0.65)`. Those exact tuck angles trigger `_safe_step_command`'s `E09/E17` unfold-guard (`q_fold > 0.22 and |q_yaw| > 0.65`), which **zeroes `cmd_wz = 0.0`** (killing spin: `B09` regresses PASS → FAIL `LOW_SPIN_WZ=3.58`) AND caps `cmd_vx = +0.85 m/s` → holding `v_xy = 0.84 m/s >= FALLEN_EXIT_VXY_MAX (0.35)`! Because `v_xy >= 0.35`, `fallen_protect` can **NEVER exit** even while 100% upright (`up = 1.00`, `dqr = 0.47`), locking the turret tucked for **`102–160` ticks** on `B08 [Nom]` (`120` ticks), `B09 [Nom]` (`102`), `C33 [Nom]` (`160`), `B05 [DR-]` (`106`), `D07 [DR-]` (`119`), `B22 [DR+]` (`80`), and `B26 [DR+]` (`107`).
+   - **Fix**: Exempt `self.fallen_protect` from the tunnel unfold-guard (only run unfold-guard when exiting actual `tunnel_stow` near `-170°`, e.g. `|q_yaw| > 2.1 rad`, and keep it active until `|q_yaw| < 1.2` rather than `q_fold > 0.22`!), AND do NOT require `v_xy < 0.35` to exit `fallen_protect` when operator drive keys are held (`upright > 0.88` & `|dq_r|` ok for 10 ticks).
+
+3. **NEW P0-8 · Severe Group B Small-Top Spin Regression Under Wave B `deliverable/E0_v4_r2s.pt` (`22/26 → 19/26` Nom, `17/26 → 9/26` DR-)**
+   - **Evidence**: Pure `E0_v4_r2s.pt` spin-translation (verified in `B12 [DR-]` trace with `fp=0, ovr=0, SpotAnchor=OFF`) regressed across **12 Group B runs** (`B01/B09/B11/B18` Nom; `B03/B12/B13/B15/B17/B19/B22/B23` DR-), adding **6 new DR- falls** (`B12, B13, B15, B17, B19, B22`) and doubling DR- self-hit cases (`8 → 16`, up to `1,019` hits on `B01 DR-` and `337` hits / `5,031.5 N` on `B11 Nom`, all `left_distal_collision / left_rear2_link <-> gimbal_uwb_tray_link_03`).
+   - Group C also picked up `8` new `gimbal_uwb_tray_link_03` self-hit regressions (`C23, C33` Nom; `C09, C13, C15, C20, C31, C34` DR-), offsetting `7` DR- stair fixes (`C02, C22, C23, C24, C33, C37, C38`).
+
+### Unresolved Pre-Existing Blockers
+- **`D28–D32 plat380` (`0/12` PASS)**: Vertical clearance improved to `36.1–40.6 cm`, but takeoff fires too early/short (`x=3.33 m` at apex), hitting the `x=3.50 m` lip and bouncing backward/flipping.
+- **`D23–D25 bridge270` (`0/6` PASS)**: `D23–D25 [Nom]` and `D25 [DR-]` now clear the bridge cleanly, but each retains `1–3` `left_front3_link <-> gimbal_uwb_tray_link_03` self-hits (`229–951 N`); `D23/D24 [DR-]` still bounce back and fall.
+- **`D18_toggle_F_mid_air`**: Pressing `F` while `jump_active=True` on flat ground is unblocked (`37` Nom / `81` DR- self-hits).
+- **`E09`/`E17` silent spin**: Pressing `X` while stowed still arms `gimbal.mode="spin"` and erupts at `8–10.4 rad/s` on exit (`E17 [DR-]` falls with `167` self-hits).
+- **`A25`/`A28` Orin student (`deliverable/e0.pt` & ONNX)**: Still fails chaos height-spam (`152` self-hits Nom; FELL DR-) and DR- spin-10 (`FELL`); `ORIN_EXPORT_VERIFY.json` has `"passed": false`.
+- **Rear-CoM DR- drift (P2-4)**: Reduced on `A01 [DR-]` (`-7.11 → -4.36 m`) and `D16 [DR-]` (`-7.73 → -6.86 m`), while `C38 [DR-]` standing drift increased (`-0.50 → -1.18 m`) due to honest `±0.12 m/s` SpotAnchor clamp replacing the old `±0.35 m/s` PI clamp.
+
+---
+
+## 4. Exact Repro Commands
+
+```bash
+# Full 376-job live-runtime re-audit campaign (16 CPUs, ~68.5s):
+CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  MOD4V4_BASE_ROOT="/home/lc01/Zonglin Li/zonglin2/tasks/MOD4V4_POSTTRAIN_20261204" \
+  "/home/lc01/Zonglin Li/zonglin2/envs/mod4/bin/python" \
+  "/home/lc01/Zonglin Li/zonglin2/tasks/MOD4V4_FULLDR_RESCUE_20261212/redteam/s2_fuzzer/reaudit_fuzz_v2.py" \
+  --workers 16 --out "/home/lc01/Zonglin Li/zonglin2/tasks/MOD4V4_FULLDR_RESCUE_20261212/redteam/s2_fuzzer/reaudit_results_full.json"
+
+# Targeted repro of new regressions (E06, B09, B12, E02, E09, D18, D28):
+CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  MOD4V4_BASE_ROOT="/home/lc01/Zonglin Li/zonglin2/tasks/MOD4V4_POSTTRAIN_20261204" \
+  "/home/lc01/Zonglin Li/zonglin2/envs/mod4/bin/python" \
+  "/home/lc01/Zonglin Li/zonglin2/tasks/MOD4V4_FULLDR_RESCUE_20261212/redteam/s2_fuzzer/reaudit_fuzz_v2.py" \
+  --workers 8 --only E06_tunnel_approach_rev_S14,E02_tunnel_approach_v18_h42,E08_tunnel_reverse_out,E09_tunnel_press_X_inside,E17_tunnel_exit_spin10,B09_spin_from_h42_wz10,B12_spin_trans_E,D18_toggle_F_mid_air,D24_bridge270_fast_v26_d065,D28_plat380_std_v18_d105 \
+  --out "/home/lc01/Zonglin Li/zonglin2/tasks/MOD4V4_FULLDR_RESCUE_20261212/redteam/s2_fuzzer/reaudit_regr.json"
+```

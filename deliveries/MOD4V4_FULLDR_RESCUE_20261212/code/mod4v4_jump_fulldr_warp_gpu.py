@@ -30,7 +30,7 @@ from mod4v4_r2s_plant import (
     DEFAULT_ACTIVE_PPO,
     build_ik_bank_v4,
     make_r2s_warp_kernels,
-    prepare_mod4v4_gpu_xml,
+    prepare_mod4v4_r2s_gpu_xml,
     resolve_scut_dr_indices,
 )
 from scut_dr_helper import ScutFullDRHelper
@@ -94,8 +94,8 @@ def _build_jump_r2s_kernels():
             wp.atomic_add(out, w, 8, 1.0)
             return
         if a > 0 and b > 0:
-            if a == 5 or b == 5:
-                wp.atomic_add(out, w, 9, f)
+            # Wave C2-v3 anti-cheat: catch ALL robot self-contacts (gimbal AND leg-to-chassis!)
+            wp.atomic_add(out, w, 9, f)
             return
         if a < 0 and b < 0:
             return
@@ -234,7 +234,7 @@ class JumpV4FullDRWarpGpu:
         cache_dir = Path(cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
         bank = build_ik_bank_v4(plant_dir, cache_dir.parent / "ik_bank_v4.npz")
-        xml_path = prepare_mod4v4_gpu_xml(
+        xml_path = prepare_mod4v4_r2s_gpu_xml(
             plant_dir,
             cache_dir / "mod4v4_jump_r2s_gpu.xml",
             ground_size=(28.0, 28.0),
@@ -307,6 +307,7 @@ class JumpV4FullDRWarpGpu:
         self.tick = torch.zeros(count, device=self.device, dtype=torch.long)
         self.press = torch.full_like(self.tick, -1)
         self.fired_tick = torch.full_like(self.tick, -1)
+        self.fire_dist = torch.full((count,), 0.80, device=self.device)
         self.kind = self.tick.clone()
         self.is_overhead_beam = torch.zeros_like(self.dr)
 
@@ -348,17 +349,20 @@ class JumpV4FullDRWarpGpu:
         self._last_counts = [0] * 14
 
         lookup = np.zeros(m_cpu.ngeom, dtype=np.int32)
+        # Wave C2 anti-cheat: map ALL non-tire, non-gimbal robot bodies (including leg capsules!) to class 3 so leg-bouncing is caught!
+        for g in range(m_cpu.ngeom):
+            if m_cpu.body_weldid[m_cpu.geom_bodyid[g]] != 0:
+                lookup[g] = 3
         lookup[self.ground_gid] = -1
         for j, hg in enumerate(self.hurdle_gids):
             lookup[hg] = -(j + 2)
         lookup[self.tire_gids[0]] = 1
         lookup[self.tire_gids[1]] = 2
-        for g in np.concatenate([idx["guide_gids"], idx["base_box_gids"]]):
-            lookup[int(g)] = 3
         for g in idx["gimbal_gids"]:
             lookup[int(g)] = 5
 
         self.kernels = _build_jump_r2s_kernels()
+        self.wp_exec_act = self.dr_helper.exec_act_args(self.action_rom, self.fifo, self.slot_wp)
         self.wp_motor = self.dr_helper.motor_args(self.action_rom, self.fifo, self.goal, d, self.slot_wp)
         self.wp_gimbal = self.dr_helper.gimbal_args(self.gim_cmd_wp, d)
         self.wp_contact = [
@@ -390,6 +394,7 @@ class JumpV4FullDRWarpGpu:
     def substeps(self):
         k = self.kernels
         for offset in range(8):
+            wp.launch(k["mod4v4_r2s_update_exec_act"], (self.n, 6), self.wp_exec_act + [offset])
             wp.launch(k["mod4v4_r2s_chassis_motor"], (self.n, 6), self.wp_motor + [offset])
             wp.launch(k["mod4v4_r2s_gimbal_motor"], self.n, self.wp_gimbal)
             mjw.step(self.m, self.d)
@@ -451,18 +456,24 @@ class JumpV4FullDRWarpGpu:
         is_plat = kind == 1
         is_hurdle = kind >= 2
 
-        # Progressive physically-solvable platform height curriculum (270 -> 335 -> 365 -> 390 mm!)
+        # Progressive physically-solvable curriculum (starts at clean 50-70% zero-contact success -> climbs to 388 mm plat & 285 mm hurdle!)
         if self.stage == 0:
-            z_plat = 0.270 + 0.065 * self.rand(n)
+            z_plat = 0.220 + 0.065 * self.rand(n)
+            z_b352 = 0.200 + 0.055 * self.rand(n)
+            z_b480 = 0.195 + 0.055 * self.rand(n)
         elif self.stage == 1:
-            z_plat = 0.315 + 0.055 * self.rand(n)
+            z_plat = 0.265 + 0.070 * self.rand(n)
+            z_b352 = 0.235 + 0.045 * self.rand(n)
+            z_b480 = 0.225 + 0.050 * self.rand(n)
         elif self.stage == 2:
-            z_plat = 0.345 + 0.042 * self.rand(n)
+            z_plat = 0.315 + 0.058 * self.rand(n)
+            z_b352 = 0.255 + 0.032 * self.rand(n)
+            z_b480 = 0.245 + 0.040 * self.rand(n)
         else:
-            p_hi = self.rand(n) < 0.78
-            z_plat = torch.where(p_hi, 0.368 + 0.020 * self.rand(n), 0.325 + 0.043 * self.rand(n))
-        z_b352 = 0.265 + 0.025 * self.rand(n)
-        z_b480 = 0.255 + 0.045 * self.rand(n)
+            p_hi = self.rand(n) < 0.72
+            z_plat = torch.where(p_hi, 0.362 + 0.026 * self.rand(n), 0.315 + 0.048 * self.rand(n))
+            z_b352 = 0.265 + 0.025 * self.rand(n)
+            z_b480 = 0.255 + 0.040 * self.rand(n)
 
         wh = torch.where(is_flat, 0.0, torch.where(is_plat, z_plat, torch.where(kind == 2, z_b352, z_b480)))
         self.wall_height[ids] = wh
@@ -513,6 +524,7 @@ class JumpV4FullDRWarpGpu:
         self.tick[ids] = 0
         self.press[ids] = -1
         self.fired_tick[ids] = -1
+        self.fire_dist[ids] = 0.80
         self.press_speed[ids] = 0.0
         self.takeoff_vx[ids] = 0.0
         self.min_crouch_z[ids] = height
@@ -574,7 +586,7 @@ class JumpV4FullDRWarpGpu:
         return out
 
     def actor_input(self) -> torch.Tensor:
-        return torch.cat((self.obs, self.hist.flatten(1), self.g_jump), dim=1)
+        return torch.cat((self.obs, self.hist.flatten(1), self.g_jump, self.fire_dist[:, None]), dim=1)
 
     def active_mask(self) -> torch.Tensor:
         return self.fired_tick >= 0
@@ -616,7 +628,7 @@ class JumpV4FullDRWarpGpu:
         self.stats[:, 10] = 99.0
         with wp.ScopedStream(self.warp_stream):
             wp.capture_launch(self.graph, self.warp_stream)
-        self.slot.add_(8).remainder_(9)
+        self.slot.add_(8).remainder_(36)
         self.tick += 1
 
         broken = (~torch.isfinite(self.p).all(1) | ~torch.isfinite(self.v).all(1) | ~torch.isfinite(self.rot).all(dim=(1, 2)) | ~torch.isfinite(self.stats).all(1) | ~torch.isfinite(self.contacts).all(1) | (self.stats[:, 12] > 0.0))
@@ -654,9 +666,11 @@ class JumpV4FullDRWarpGpu:
 
         true_air_clear = info[:, 0].clamp_min(0.0) * active.float() * (~broken).float()
         new_peak = torch.maximum(self.peak, true_air_clear)
-        peak_mult = torch.where(is_plat, torch.full_like(new_peak, 82.0), torch.full_like(new_peak, 56.0))
-        r_peak = peak_mult * ((new_peak / 0.44).clamp(0.0, 1.18).square() - (self.peak / 0.44).clamp(0.0, 1.18).square())
-        cross_380 = (new_peak >= 0.388) & ~self.paid_380_peak & active & ~broken
+        # Wave C2-v3 anti-brake: on obstacles (~is_flat), gate height reward by forward carry so PPO CANNOT farm straight-up hops in place!
+        fwd_carry = torch.where(is_flat, torch.ones_like(vx), (torch.maximum(vx, self.takeoff_vx) / 1.55).clamp(0.15, 1.0))
+        peak_mult = torch.where(is_plat, torch.full_like(new_peak, 64.0), torch.full_like(new_peak, 48.0))
+        r_peak = peak_mult * fwd_carry * ((new_peak / 0.44).clamp(0.0, 1.18).square() - (self.peak / 0.44).clamp(0.0, 1.18).square())
+        cross_380 = (new_peak >= 0.388) & ~self.paid_380_peak & active & ~broken & (is_flat | (self.takeoff_vx >= 1.35))
         self.paid_380_peak |= cross_380
         r_peak = r_peak + 24.0 * cross_380.float()
         tall_flat_ok = is_flat & (self.height >= 0.34) & (new_peak >= 0.24) & (self.peak < 0.24) & active & ~broken
@@ -671,29 +685,40 @@ class JumpV4FullDRWarpGpu:
             - 0.015 * (wx.square() + wy.square()).clamp_max(25.0)
         )
 
-        face_or_scrape = (~is_flat) & ((info[:, 4] >= 8.0) | ((info[:, 3] >= 8.0) & (self.p[:, 0] >= self.edge - 0.15)))
+        # Wave C2 anti-cheat: ANY hurdle/bridge contact (info[:,9] incl. tire edge-bouncing!) OR obstacle face/leg scrape OR gimbal hit is penalized!
+        near_obs = self.p[:, 0] >= (self.edge - 0.18)
+        obs_body_scrape = torch.where(near_obs, info[:, 3], torch.zeros_like(info[:, 3]))
+        hurdle_bounce = is_hurdle & (info[:, 9] >= 8.0)
+        face_or_scrape = (~is_flat) & ((info[:, 4] >= 8.0) | (obs_body_scrape >= 8.0) | hurdle_bounce)
         obs_first_hit = face_or_scrape & (self.hits < 8.0)
-        self.hits = torch.maximum(self.hits, torch.where(~is_flat, info[:, 4], torch.zeros_like(self.hits)))
-        r_hit_pen = 1.6 * obs_first_hit.float() + 0.15 * face_or_scrape.float() + 0.95 * (f_gimbal > 0.5).float() + 0.05 * f_gimbal.clamp_max(80.0)
+        hit_force_eff = torch.where(is_hurdle, torch.maximum(info[:, 4], info[:, 9]), torch.maximum(info[:, 4], obs_body_scrape))
+        self.hits = torch.maximum(self.hits, torch.where(~is_flat, hit_force_eff, torch.zeros_like(self.hits)))
+        r_hit_pen = (
+            3.2 * obs_first_hit.float()
+            + 0.30 * face_or_scrape.float()
+            + 0.005 * hit_force_eff.clamp_max(400.0) * (~is_flat).float()
+            + 3.5 * (f_gimbal > 0.5).float()
+            + 0.08 * f_gimbal.clamp_max(80.0)
+        )
 
-        v_req = torch.where(is_hurdle, 2.15, 1.85)
-        r_no_brake = -0.65 * (v_req - vx).clamp_min(0.0).square().clamp_max(4.0) * (pre_air & ~is_flat).float() + 0.70 * vx.clamp(0.0, 2.9) * ((pre_air | air) & ~is_flat).float() - 2.00 * (-vx).clamp_min(0.0).clamp_max(3.0) * (active & ~is_flat).float()
+        v_req = torch.where(is_hurdle, 2.20, 1.95)
+        r_no_brake = -1.20 * (v_req - vx).clamp_min(0.0).square().clamp_max(4.0) * (pre_air & ~is_flat).float() + 1.10 * vx.clamp(0.0, 2.9) * ((pre_air | air) & ~is_flat).float() - 2.50 * (-vx).clamp_min(0.0).clamp_max(3.0) * (active & ~is_flat).float()
 
         edge_cleared_now = (~is_flat) & (self.arc[:, 6] > 0.008) & ~self.paid_edge_margin & ~broken
         self.paid_edge_margin |= edge_cleared_now
-        r_edge_clear = 6.5 * edge_cleared_now.float()
+        r_edge_clear = 16.0 * edge_cleared_now.float()
 
         plat_adv = ((info[:, 13] - self.edge + 0.35) / 0.70).clamp(0.0, 1.0)
         hurd_adv = ((info[:, 13] - self.edge + 0.30) / (self.obs_span + 0.50).clamp_min(0.45)).clamp(0.0, 1.0)
         h_ratio = (info[:, 6] / self.wall_height.clamp_min(0.20)).clamp(0.0, 1.05).square()
         cand_prog = torch.where(is_plat, plat_adv * h_ratio * (air & ~broken).float(), torch.where(is_hurdle, hurd_adv * h_ratio * ((air | (info[:, 13] > self.edge + self.obs_span)) & (self.hits < 1.0) & ~broken).float(), torch.zeros_like(plat_adv)))
         new_prog = torch.maximum(self.air_progress, cand_prog)
-        r_obs_prog = torch.where(is_hurdle, 12.0, 13.0) * (new_prog - self.air_progress)
+        r_obs_prog = torch.where(is_hurdle, 24.0, 28.0) * (new_prog - self.air_progress)
         self.air_progress.copy_(new_prog)
 
         floor_both = (info[:, 15:17].min(1).values > 5.0) & (info[:, 6] < 0.030)
-        plat_both = is_plat & (info[:, 17:19].min(1).values > 5.0) & (info[:, 13] > self.edge + 0.03) & (self.hits < 15.0)
-        hurd_land = is_hurdle & floor_both & (info[:, 13] > self.edge + self.obs_span + 0.04) & (self.hits < 15.0)
+        plat_both = is_plat & (info[:, 17:19].min(1).values > 5.0) & (info[:, 13] > self.edge + 0.03) & (self.hits < 12.0)
+        hurd_land = is_hurdle & floor_both & (info[:, 13] > self.edge + self.obs_span + 0.04) & (self.hits < 8.0)
         valid_support = torch.where(is_plat, plat_both, torch.where(is_hurdle, hurd_land, floor_both))
 
         just_touched = landed & valid_support & (self.first_land_tick < 0)
@@ -757,8 +782,10 @@ class JumpV4FullDRWarpGpu:
         d_hurd = (0.32 * v_eff + 0.25 * (h_m - 0.28) - 0.45 * span_c + 0.12).clamp(0.50, 0.88)
         d_sweet = torch.where(self.kind >= 2, d_hurd, d_plat).clamp(0.50, 0.92)
         speed_ok = vx >= (min_v_f - 0.35).clamp_max(2.15)
-        fire_now = armed_wait & ((self.kind == 0) | ((self.g_jump[:, 0] <= d_sweet) & (speed_ok | (self.g_jump[:, 0] <= 0.58))) | ((self.tick - self.press) >= 85))
+        body_tall = (self.p[:, 2] > 0.315) & (self.g_jump[:, 0] > 0.74)
+        fire_now = armed_wait & ((self.kind == 0) | ((self.g_jump[:, 0] <= d_sweet) & ~body_tall & (speed_ok | (self.g_jump[:, 0] <= 0.58))) | ((self.tick - self.press) >= 85))
         self.fired_tick.copy_(torch.where(fire_now, self.tick, self.fired_tick))
+        self.fire_dist.copy_(torch.where(fire_now, self.g_jump[:, 0].clamp(0.45, 2.20), self.fire_dist))
 
         self.observe()
         self.hist = torch.cat((self.hist[:, 1:], self.obs[:, None, :]), dim=1)

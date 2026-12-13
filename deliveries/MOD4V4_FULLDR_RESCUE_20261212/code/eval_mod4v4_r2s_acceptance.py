@@ -33,7 +33,7 @@ for p in (HERE, BASE_ROOT / "code", BASE_ROOT / "src_donor", BASE_ROOT / "donor_
 
 from audit_mod4v4_r2s import load_e0_model
 from eval_mod4v4_acceptance import FullMeshEvalRunner, make_full_mesh_scene_xml
-from mod4v4_r2s_models import JumpWarpPerceptionActorV4, build_stair_v4
+from mod4v4_r2s_models import JumpWarpPerceptionActorV4R2S, build_stair_v4
 from mod4v4_r2s_plant import (
     DEFAULT_ACTIVE_PPO,
     SUBSTEPS,
@@ -60,7 +60,7 @@ class FullMeshR2SAcceptanceRunner(FullMeshEvalRunner):
         st_init = Path(stair_ckpt) if (stair_ckpt and Path(stair_ckpt).is_file()) else (self.weights_dir / "E_stair_v4.pt")
         self.stair = build_stair_v4(self.weights_dir / "stair_donor.pt", init_1124_path=st_init).eval()
         jp_init = Path(jump_ckpt) if (jump_ckpt and Path(jump_ckpt).is_file()) else (self.weights_dir / "E_jump_v4.pt")
-        self.jump = JumpWarpPerceptionActorV4(self.weights_dir / "jump_r10_donor.pt", init_1124_path=jp_init).eval()
+        self.jump = JumpWarpPerceptionActorV4R2S(self.weights_dir / "jump_r10_donor.pt", init_1124_path=jp_init).eval()
         self.s_torch = torch.from_numpy(S_GRID_NP)
 
         self._kp_s = np.array([55.0 / 60.0] * 4 + [1.0, 1.0]) if dr_stress else np.ones(6)
@@ -188,9 +188,23 @@ def main():
     if "tunnel" in want:
         report.update(runner.eval_tunnel_and_ramp())
     if "stair" in want:
-        report["stairs"] = runner.eval_stairs()
+        st_rep = runner.eval_stairs()
+        # Strict anti-cheat enforcement (Wave A2): self_hits > 0 MUST fail!
+        for c in st_rep["cases"]:
+            c["raw_passed"] = bool(c["passed"])
+            c["passed"] = bool(c["passed"] and c.get("self_hits", 0) == 0)
+        st_rep["raw_passed"] = sum(c["raw_passed"] for c in st_rep["cases"])
+        st_rep["passed"] = sum(c["passed"] for c in st_rep["cases"])
+        report["stairs"] = st_rep
     if "jump" in want:
-        report["jumps"] = runner.eval_jumps()
+        jp_rep = runner.eval_jumps()
+        # Strict anti-cheat enforcement (Wave A2): self_hits > 0 MUST fail!
+        for c in jp_rep["cases"]:
+            c["raw_passed"] = bool(c["passed"])
+            c["passed"] = bool(c["passed"] and c.get("self_hits", 0) == 0)
+        jp_rep["raw_passed"] = sum(c["raw_passed"] for c in jp_rep["cases"])
+        jp_rep["passed"] = sum(c["passed"] for c in jp_rep["cases"])
+        report["jumps"] = jp_rep
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

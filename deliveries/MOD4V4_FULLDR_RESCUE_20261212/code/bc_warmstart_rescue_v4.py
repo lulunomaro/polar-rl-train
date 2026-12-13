@@ -52,19 +52,27 @@ def kipup_teacher_np(o: np.ndarray) -> np.ndarray:
     qr_l, qr_r = -0.480633 + float(dq[1]), -0.480633 + float(dq[3])
     qr_avg = 0.5 * (qr_l + qr_r)
 
-    # 0. Upright body (-gz > 0.75) with tangled/overhead legs: sweep straight back to neutral standing stance!
+    # 0. Upright body (-gz > 0.75) with tangled/overhead legs: aggressively untangle overhead legs!
     if gz < -0.75:
-        af, ar = _leg_act_wrap(-0.48, 1.26)
+        af_l, ar_l = _leg_act_wrap(-0.48, 1.26)
+        af_r, ar_r = _leg_act_wrap(-0.48, 1.26)
+        # If one leg is trapped overhead (|dq_r| > 1.0), drive it briskly back via forward-short arc
+        if abs(float(dq[1])) > 1.0:
+            af_l, ar_l = _leg_act_wrap(-0.65, 0.85)
+        if abs(float(dq[3])) > 1.0:
+            af_r, ar_r = _leg_act_wrap(-0.65, 0.85)
         aw = float(np.clip(-4.0 * math.sin(qr_avg + 0.48), -5.0, 5.0))
-        return np.array([af, ar, af, ar, aw, aw], np.float32)
+        return np.array([af_l, ar_l, af_r, ar_r, aw, aw], np.float32)
 
-    # 1. Steep nose-stand (gx > 0.78) OR steep tail-stand (gx < -0.78)
+    # 1. Steep nose-stand (gx > 0.78) OR steep tail-stand dead-zone (gx < -0.72)!
     if gx > 0.78 and abs(gy) < 0.45:
         af, ar = _leg_act_wrap(-1.85, 0.70)
         return np.array([af, ar, af, ar, +6.0, +6.0], np.float32)
-    if gx < -0.78 and abs(gy) < 0.45:
-        af, ar = _leg_act_wrap(+1.25, 0.70)
-        return np.array([af, ar, af, ar, -6.0, -6.0], np.float32)
+    if gx < -0.72 and abs(gy) < 0.45:
+        # Wave B2 Tail-Stand Dead-Zone Cure: swing legs FORWARD (t_qr = -1.35) + extend to shift CoM past rear guard
+        # and plant BOTH tires onto ground instead of balancing vertically on flat `v4_guard_4`!
+        af, ar = _leg_act_wrap(-1.35, 0.72)
+        return np.array([af, ar, af, ar, +6.0, +6.0], np.float32)
 
     # 2. Upside-down / Turtle (gz > 0.05)
     if gz > 0.05:
@@ -86,9 +94,11 @@ def kipup_teacher_np(o: np.ndarray) -> np.ndarray:
         af, ar = _leg_act_wrap(+2.45, 0.70)
         return np.array([af, ar, af, ar, +6.0, +6.0], np.float32)
 
-    # 3. Side-lying (|gy| > 0.45, gz <= 0.05): bottom leg extends long against floor, top leg tucks!
+    # 3. Side-lying (|gy| > 0.45, gz <= 0.05): includes Wave B2 +43 deg diagonal-wedge cure!
     if abs(gy) > 0.45:
-        af_push, ar_push = _leg_act_wrap(-0.45, 0.60)
+        # If nose-pitched on side (gx > 0.35), reach forward-down (-1.15) so bottom tire bites floor off gimbal!
+        t_push = -1.15 if gx > 0.35 else -0.45
+        af_push, ar_push = _leg_act_wrap(t_push, 0.62)
         af_tuck, ar_tuck = _leg_act_wrap(+0.30, 2.20)
         if gy < 0.0:
             return np.array([af_tuck, ar_tuck, af_push, ar_push, -4.5, +5.5], np.float32)

@@ -65,19 +65,21 @@ def build_standing_jac_bank(ik_bank: dict[str, np.ndarray], ppo_qadr: np.ndarray
     return torch.tensor(np.stack(rows, axis=0), dtype=torch.float32, device=device)
 
 
-# Channels needed for exact Nyquist / Anti-Drift Jacobian barrier:
-# [7]=grav_x, [10..13]=q_leg(4), [16..19]=qd_leg(4), [20..21]=qd_wh(2), [22..25]=prev_leg(4), [26..27]=prev_wh(2)
-_JAC_CHANS = (7, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27)
+# Channels needed for exact 4-Loop Modal Nyquist + Anti-Drift + SpotAnchor Jacobian barrier:
+# [0]=cmd_vx, [7]=grav_x, [10..13]=q_leg(4), [16..19]=qd_leg(4), [20..21]=qd_wh(2), [22..25]=prev_leg(4), [26..27]=prev_wh(2)
+_JAC_CHANS = (0, 7, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27)
 
 
 def compute_nyquist_jacobian_barrier(actor: torch.nn.Module, xb: torch.Tensor) -> tuple[torch.Tensor, dict]:
-    """Differentiable finite-difference Nyquist + Zero-Drift Leg-Integrator Jacobian barrier (< 0.8 ms!).
+    """Wave B1 Modal-Projected 4-Loop Nyquist + SpotAnchor + Zero-Drift Jacobian barrier (< 0.9 ms!).
 
-    1. Eliminates 13.8 Hz vertical bounce across ALL CoM/IMU tilts (`frob_leg_qd <= 0.34`, `sym60 <= 0.60`)
-    2. Eliminates 25 Hz discrete chatter (`frob_prev_leg <= 0.28`, `frob_prev_wh <= 0.52`, `prev_wh >= -0.06`)
-    3. Eliminates wheel positive-feedback runaway (`sumW <= 0.72`, `qdw_sum <= 0.46`)
-    4. Protects the slow common-mode leg-angle integrator (`leg_q_int >= 1.56`) that gives 20-30x DC CoM/IMU
-       zero-drift rejection without introducing any high-frequency oscillation!
+    1. Loop 1 (13.8 Hz vertical bounce ONLY): projects leg velocity Jacobian onto vertical bounce mode
+       `v_vt = [+0.5, -0.5, +0.5, -0.5]` (`frob_vt <= 0.25`, `sym60 <= 0.60`), WITHOUT crushing fore-aft swing damping!
+    2. Loop 4 (1.5 Hz SpotAnchor rocking): protects strong fore-aft leg-swing damping (`l_sw in [-0.55, -0.22]`),
+       direct zero-lag wheel command lead (`J_wh_cvx >= +0.25`), positive swing-velocity wheel damping
+       (`qdsw_wh >= +0.35`), and forbids destabilizing negative swing-angle wheel feedback (`qsw_wh >= -0.05`)!
+    3. Loop 2 & 3 (Wheel ringing & STANDUP->E0 fly-away): `sumW <= 0.72`, `qdw_sum <= 0.46`, `frob_prev_wh <= 0.50`!
+    4. DC CoM/IMU drift rejection: keeps slow common-mode leg-angle integrator `leg_q_int in [1.45, 1.72]`.
     """
     K = xb.shape[0]
     C = len(_JAC_CHANS)
@@ -87,54 +89,79 @@ def compute_nyquist_jacobian_barrier(actor: torch.nn.Module, xb: torch.Tensor) -
         xr[ci, :, ch] = xr[ci, :, ch] + eps
         xr[C + ci, :, ch] = xr[C + ci, :, ch] - eps
     ya = actor(xr.reshape(2 * C * K, 35)).reshape(2 * C, K, 6)
-    J = ((ya[:C] - ya[C:]) / (2.0 * eps)).permute(1, 2, 0)  # (K, 6, 17)
+    J = ((ya[:C] - ya[C:]) / (2.0 * eps)).permute(1, 2, 0)  # (K, 6, 18)
 
-    # Slices inside J[:, :, 0:17]:
-    # 0 = grav_x, 1:5 = q_leg, 5:9 = qd_leg, 9:11 = qd_wh, 11:15 = prev_leg, 15:17 = prev_wh
-    J_wh_gx = J[:, 4:6, 0]
-    J_leg_q = J[:, :2, 1:5]
-    J_leg_qd = J[:, :4, 5:9]
-    J_wh_qd = J[:, 4:6, 5:9]
-    J_leg_prev = J[:, :4, 11:15]
-    J_wh_prev = J[:, 4:6, 15:17]
+    # Slices inside J[:, :, 0:18]:
+    # 0=cmd_vx, 1=grav_x, 2:6=q_leg, 6:10=qd_leg, 10:12=qd_wh, 12:16=prev_leg, 16:18=prev_wh
+    J_wh_cvx = 0.5 * (J[:, 4, 0] + J[:, 5, 0])
+    J_wh_gx = J[:, 4:6, 1]
+    J_leg_q = J[:, :2, 2:6]
+    J_wh_q = J[:, 4:6, 2:6]
+    J_leg_qd = J[:, :4, 6:10]
+    J_wh_qd = J[:, 4:6, 6:10]
+    J_leg_prev = J[:, :4, 12:16]
+    J_wh_prev = J[:, 4:6, 16:18]
+
+    v_vt = torch.tensor([0.5, -0.5, 0.5, -0.5], device=xb.device, dtype=xb.dtype)
+    v_sw = torch.tensor([0.5, +0.5, 0.5, +0.5], device=xb.device, dtype=xb.dtype)
+    P_vt = torch.outer(v_vt, v_vt)
+
+    # Modal decomposition of J_leg_qd: vertical bounce (13.8 Hz) vs fore-aft swing (1.5 Hz SpotAnchor!)
+    J_vt_qd = torch.einsum("ab,kbc,cd->kad", P_vt, J_leg_qd, P_vt)
+    frob_vt_qd = torch.linalg.matrix_norm(J_vt_qd, ord="fro", dim=(1, 2))
+    l_sw = torch.einsum("a,kab,b->k", v_sw, J_leg_qd, v_sw)
+    qvt_wh = 0.5 * (torch.einsum("ka,a->k", J_wh_q[:, 0, :], v_vt) + torch.einsum("ka,a->k", J_wh_q[:, 1, :], v_vt))
+    qsw_wh = 0.5 * (torch.einsum("ka,a->k", J_wh_q[:, 0, :], v_sw) + torch.einsum("ka,a->k", J_wh_q[:, 1, :], v_sw))
+    qdsw_wh = 0.5 * (torch.einsum("ka,a->k", J_wh_qd[:, 0, :], v_sw) + torch.einsum("ka,a->k", J_wh_qd[:, 1, :], v_sw))
 
     frob_leg_qd = torch.linalg.matrix_norm(J_leg_qd, ord="fro", dim=(1, 2))
-    frob_wh_qd = torch.linalg.matrix_norm(J_wh_qd, ord="fro", dim=(1, 2))
     frob_prev_leg = torch.linalg.matrix_norm(J_leg_prev, ord="fro", dim=(1, 2))
     frob_prev_wh = torch.linalg.matrix_norm(J_wh_prev, ord="fro", dim=(1, 2))
 
     # Exact 13.8 Hz symmetric leg vertical bounce effective damping at Kp=60!
-    sym_f = (3.0 * (J[:, 0, 5] + J[:, 0, 7])).abs()
-    sym_r = (3.0 * (J[:, 1, 6] + J[:, 1, 8])).abs()
+    sym_f = (3.0 * (J[:, 0, 6] + J[:, 0, 8])).abs()
+    sym_r = (3.0 * (J[:, 1, 7] + J[:, 1, 9])).abs()
     sym60 = torch.maximum(sym_f, sym_r)
 
     # Individual & summed wheel loop gain bounds
-    qdw_sum = 0.5 * ((J[:, 4, 9] + J[:, 4, 10]) + (J[:, 5, 9] + J[:, 5, 10]))
-    pwh_sum = 0.5 * ((J[:, 4, 15] + J[:, 4, 16]) + (J[:, 5, 15] + J[:, 5, 16]))
+    qdw_sum = 0.5 * ((J[:, 4, 10] + J[:, 4, 11]) + (J[:, 5, 10] + J[:, 5, 11]))
+    pwh_sum = 0.5 * ((J[:, 4, 16] + J[:, 4, 17]) + (J[:, 5, 16] + J[:, 5, 17]))
     sumW = qdw_sum + pwh_sum
 
-    # Slow common-mode leg-angle integrator gain (1.56..1.72 -> strong DC CoM/IMU drift rejection!)
+    # Slow common-mode leg-angle integrator gain
     leg_q_int = 0.5 * (J_leg_q[:, 0, :].sum(dim=1) + J_leg_q[:, 1, :].sum(dim=1))
 
     loss_jac = (
-        8.0 * (frob_leg_qd - 0.34).clamp_min(0.0).square().mean()
-        + 7.0 * (sym60 - 0.60).clamp_min(0.0).square().mean()
-        + 3.0 * (frob_wh_qd - 0.85).clamp_min(0.0).square().mean()
+        # Loop 1: kill ONLY vertical 13.8 Hz bounce!
+        10.0 * (frob_vt_qd - 0.25).clamp_min(0.0).square().mean()
+        + 8.0 * (sym60 - 0.58).clamp_min(0.0).square().mean()
+        # Loop 4: preserve strong 1.5 Hz fore-aft swing damping + direct wheel feedforward lead!
+        + 6.0 * (l_sw - (-0.22)).clamp_min(0.0).square().mean()
+        + 4.0 * ((-0.55) - l_sw).clamp_min(0.0).square().mean()
+        + 6.0 * (0.25 - J_wh_cvx).clamp_min(0.0).square().mean()
+        + 5.0 * (0.35 - qdsw_wh).clamp_min(0.0).square().mean()
+        + 6.0 * (-0.05 - qsw_wh).clamp_min(0.0).square().mean()
+        + 4.0 * (0.25 - qvt_wh).clamp_min(0.0).square().mean()
+        # Loop 2 & 3: wheel quietness & anti-flyaway
         + 4.0 * (frob_prev_leg - 0.28).clamp_min(0.0).square().mean()
-        + 8.0 * (frob_prev_wh - 0.52).clamp_min(0.0).square().mean()
+        + 8.0 * (frob_prev_wh - 0.50).clamp_min(0.0).square().mean()
         + 6.0 * (-0.06 - pwh_sum).clamp_min(0.0).square().mean()
         + 6.0 * (qdw_sum - 0.46).clamp_min(0.0).square().mean()
         + 8.0 * (sumW - 0.72).clamp_min(0.0).square().mean()
-        + 3.5 * (1.56 - leg_q_int).clamp_min(0.0).square().mean()
-        + 3.5 * (leg_q_int - 1.78).clamp_min(0.0).square().mean()
+        # DC CoM/IMU drift rejection
+        + 2.5 * (1.45 - leg_q_int).clamp_min(0.0).square().mean()
+        + 2.5 * (leg_q_int - 1.72).clamp_min(0.0).square().mean()
     )
     metrics = dict(
         frob_qd=round(float(frob_leg_qd.mean().detach()), 3),
+        frob_vt=round(float(frob_vt_qd.mean().detach()), 3),
+        l_sw=round(float(l_sw.mean().detach()), 3),
         sym60=round(float(sym60.mean().detach()), 3),
         frob_prev=round(float(frob_prev_leg.mean().detach()), 3),
-        frob_pwh=round(float(frob_prev_wh.mean().detach()), 3),
         sumW=round(float(sumW.mean().detach()), 3),
-        J_wh_gx=round(float(J_wh_gx.mean().detach()), 2),
+        wh_cvx=round(float(J_wh_cvx.mean().detach()), 3),
+        qsw_wh=round(float(qsw_wh.mean().detach()), 3),
+        qdsw_wh=round(float(qdsw_wh.mean().detach()), 3),
         leg_q_int=round(float(leg_q_int.mean().detach()), 3),
     )
     return loss_jac, metrics

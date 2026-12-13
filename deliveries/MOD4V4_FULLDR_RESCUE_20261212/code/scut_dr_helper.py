@@ -101,6 +101,16 @@ class ScutFullDRHelper:
         self.arr_gim_q = arr_i(idx["gim_qadr"])
         self.arr_gim_v = arr_i(idx["gim_dadr"])
 
+    def exec_act_args(self, action_rom, fifo, slot_wp) -> list:
+        return [
+            action_rom,
+            fifo,
+            self.exec_act_wp,
+            self.delay_wp,
+            self.lpf_alpha_wp,
+            slot_wp,
+        ]
+
     def motor_args(self, action_rom, fifo, goal_t, d_wp, slot_wp) -> list:
         return [
             action_rom,
@@ -171,6 +181,10 @@ class ScutFullDRHelper:
             fr_new[:, g, 0] = self.nom_friction[g, 0] * (1.0 - s) + mu * s
         mu_b = 0.01 + 0.11 * rand_fn(n)
         fr_new[:, self.base_coll_gids, 0] = self.nom_friction[self.base_coll_gids, 0][None, :] * (1.0 - s1) + mu_b[:, None] * s1
+        # Randomize guide rollers around real full-mesh friction (0.45..1.10, nom=0.90) — never slippery 0.08!
+        if self.guide_gids.numel() > 0:
+            mu_g = 0.45 + 0.65 * rand_fn(n)
+            fr_new[:, self.guide_gids, 0] = self.nom_friction[self.guide_gids, 0][None, :] * (1.0 - s1) + mu_g[:, None] * s1
         self.friction[ids] = fr_new
 
         sr_new = self.nom_solref[None, :, :].expand(n, -1, -1).clone()
